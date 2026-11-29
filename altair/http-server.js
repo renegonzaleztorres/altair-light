@@ -17,6 +17,19 @@ import { loadSettings } from './settings.js';
 import { ALTAIR_VERSION } from './version.js';
 import SpaceWatcher from './space-watcher.js';
 
+// hiddenStaticPath : true when a request path has a segment starting with "." (.env,
+// .git/, .DS_Store, ..), except a leading .well-known/; such files in the public
+// folder are never served, matching the rule for template includes
+const hiddenStaticPath = (requestPath) => requestPath.split('/').some((segment, index) => {
+  let decoded = segment;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    // a literal "%" that is not an escape: check the segment as it is
+  }
+  return decoded.startsWith('.') && !(index === 1 && decoded === '.well-known');
+});
+
 class HTTPServer extends Lib {
 
   // extensions : applications list theirs with `static extensions = [...]` (see extensions.js)
@@ -451,7 +464,8 @@ class HTTPServer extends Lib {
 
     this.app.use('*', cors());
     this.extensionRunner.mountMiddleware(this.app);
-    this.app.use('*', serveStatic({ root: this.publicPath }));
+    const staticFiles = serveStatic({ root: this.publicPath });
+    this.app.use('*', (context, next) => (hiddenStaticPath(context.req.path) ? next() : staticFiles(context, next)));
     this.app.use('*', (context, next) => this.mediaFallback(context) || next());
 
     // Routes: extension routes take precedence over the application and core routes

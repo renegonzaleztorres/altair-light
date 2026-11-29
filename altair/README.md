@@ -231,7 +231,8 @@ or loops; `--json` prints one structured result.
 Altair uses conventional HTTP status semantics. `/` maps to
 `pages/home.html` and returns `200` when it renders successfully. Missing HTML
 pages, stylesheets, scripts, static files, and APIs return `404`; they are not
-redirected to the homepage. Missing managed media also returns `404` unless its
+redirected to the homepage. Hidden files in `public/` (any path segment
+starting with `.`) also return `404`, except under `.well-known/`. Missing managed media also returns `404` unless its
 explicit CDN fallback is enabled. Unexpected failures return `500` with an
 opaque reference while internal error detail remains in the server log.
 

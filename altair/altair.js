@@ -109,11 +109,13 @@ class WebServer extends HTTPServer {
 
   } // routes
 
-  // canonicalPagePath : the one URL a page is served and cached under, without a
-  // trailing slash and with /home as /, so variants redirect instead of rendering twice
+  // canonicalPagePath : the one URL a page is served and cached under, with single
+  // slashes, without a trailing slash and with /home as /, so variants redirect
+  // instead of rendering twice. Collapsing repeated slashes also keeps the redirect
+  // on this site: "//evil.com/" must not become the protocol-relative "//evil.com"
   canonicalPagePath(requestPath) {
 
-    const trimmed = requestPath.replace(/\/+$/, '') || '/';
+    const trimmed = requestPath.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/';
     return trimmed === '/home' ? '/' : trimmed;
 
   } // canonicalPagePath

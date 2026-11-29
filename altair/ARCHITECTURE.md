@@ -2,7 +2,7 @@
 
 | Metadata | Value |
 | --- | --- |
-| Altair version | 4.5.0 |
+| Altair version | 4.5.1 |
 | Document owner | `altair/` module |
 | Purpose | Canonical framework architecture and LLM agent reference |
 | Application architecture | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
@@ -231,7 +231,9 @@ preserved. Altair never proxies remote media bytes.
 - Missing, invalid, or private HTML routes call `handleMissingPage()` and return
   `404` by default.
 - Missing CSS, JavaScript, static files, and API paths return `404` directly;
-  they do not use the HTML hook. Missing managed media returns `404` unless the
+  they do not use the HTML hook. Hidden static files (any path segment
+  starting with `.`, such as `.env`, `.git/` or `.DS_Store`) are not served and
+  return `404`; only a leading `.well-known/` folder is served. Missing managed media returns `404` unless the
   explicit CDN fallback is enabled.
 - Unexpected renderer or application exceptions reach `serverError()` and
   return `500` with an opaque UUID reference. Internal details are logged but
@@ -247,7 +249,9 @@ preserved. Altair never proxies remote media bytes.
   fails, Altair immediately uses a dependency-free fallback without recursion.
 - Each page has one canonical URL: `/about/` (any number of trailing
   slashes) redirects `301` to `/about`, and `/home` to `/`, keeping the query
-  string. Pages render and cache only under the canonical path, so
+  string. Repeated slashes collapse (`/about//team` → `/about/team`), so a
+  path such as `//evil.com/` redirects to `/evil.com` and never produces a
+  protocol-relative `Location` that would leave the site. Pages render and cache only under the canonical path, so
   `@@VAR_CURRENTPATH` always matches the cache key.
 - Error responses omit bodies for `HEAD`. Other redirects remain available only
   through explicit application decisions; `307` and `308` are recommended.
@@ -561,7 +565,7 @@ spaces/[ACTIVE_SPACE]/
 - `pages/home.html` → `/` (`/home` redirects to `/`)
 - `pages/about.html` → `/about`
 - `pages/blog/post.html` → `/blog/post`
-- Trailing slashes redirect: `/about/` → `/about`
+- Trailing slashes redirect: `/about/` → `/about`; repeated slashes collapse
 - Any route segment starting with `_` → `404` (private)
 - Optional `pages/_404.html` and `pages/_500.html` → error presentation only,
   never public `200` routes

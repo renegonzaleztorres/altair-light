@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.5.1] - 2026-11-29
+
+### Security
+- A page URL with repeated slashes, such as `//evil.com/`, redirected to the protocol-relative `//evil.com`, which browsers follow to another site (an open redirect, cacheable as a `301`). Repeated slashes now collapse before the canonical redirect, so it goes to `/evil.com` on this site; `/about//team` redirects to `/about/team`
+- Hidden files in the public folder (any path segment starting with `.`, such as `.env`, `.git/` or `.DS_Store`, also when percent-encoded) were served. They now return `404`, as template includes already refuse them; a leading `.well-known/` folder is still served
+- Updated `hono` to 4.13.23, `@hono/node-server` to 2.1.11 and `ws` to 8.23.1, fixing the published advisories for the earlier versions, among them middleware bypasses in the router and in `serveStatic`, a `csrf()` gap for `text/ping` requests, and memory exhaustion in `ws` when WebSockets are enabled. The `package.json` ranges now start at these versions
+
 ## [4.5.0] - 2026-11-28
 
 ### Added

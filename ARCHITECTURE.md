@@ -2,9 +2,9 @@
 
 | Metadata | Value |
 | --- | --- |
-| Bundled Altair module | 4.5.0 |
+| Bundled Altair module | 4.5.1 |
 | Document owner | This application repository |
-| Last reviewed | 2026-11-28 |
+| Last reviewed | 2026-11-29 |
 | Framework architecture | [`altair/ARCHITECTURE.md`](altair/ARCHITECTURE.md) |
 
 ## Purpose and Scope
@@ -221,7 +221,8 @@ reference `/css/styles.<hash>.css` and `/js/scripts.<hash>.js`. Altair's asset
 store processes each once per version; in production the current hash is
 cached for a year, and the space watcher or `SIGHUP` refreshes pages and
 assets together after a deploy. Static files beneath `public/` are served
-directly and are not hashed. Run `pnpm assets:check` (with the production
+directly and are not hashed; hidden (`.`-prefixed) files and folders are never
+served, except under `.well-known/`. Run `pnpm assets:check` (with the production
 environment) before a deploy to catch asset errors.
 
 ### Tailwind CSS
@@ -401,7 +402,11 @@ helpers, and when to run them before a deploy are in
 - The current raw template substitution model requires trusted content. Default
   escaping is planned but not yet implemented. Template includes and data
   files are confined to the active space, and hidden (`.`-prefixed) files never
-  render, so a bad include cannot publish `.env`.
+  render, so a bad include cannot publish `.env`. The same rule applies to
+  static files in `public/`, except `.well-known/`.
+- Repeated slashes in a page URL collapse before the canonical redirect, so
+  `//evil.com/` redirects to `/evil.com` on this site, never off it.
+- Run `pnpm audit --prod` before each release; nothing enforces it yet.
 - WebSocket session IDs are issued by the server; a client resumes a session
   only with its one-time resume token.
 - Reverse-proxy trust, security headers, narrowed CORS, and structured request
