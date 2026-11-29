@@ -2,9 +2,9 @@
 
 | Metadata | Value |
 | --- | --- |
-| Bundled Altair module | 4.4.0 |
+| Bundled Altair module | 4.5.0 |
 | Document owner | This application repository |
-| Last reviewed | 2026-11-03 |
+| Last reviewed | 2026-11-28 |
 | Framework architecture | [`altair/ARCHITECTURE.md`](altair/ARCHITECTURE.md) |
 
 ## Purpose and Scope
@@ -151,15 +151,13 @@ data flow, and cache policy in this document.
 
 | Variable | Project source | Current purpose |
 | --- | --- | --- |
-| `version` | `config/default.json` | Application version |
-| `ver` | `config/default.json` | Short version alias |
+| `version` | `package.json` `version` | Project version, in the `scripts.js` banner |
 | `appname` | `APP_NAME` | Application name |
-| `assetsversion` | Current UTC timestamp | Development asset cache busting |
 
-Flattened DATA values are applied after these definitions. Production
-`DATA.json` therefore overrides `assetsversion` with the stable value `1.0`.
-This is the current compatibility behavior, not the intended long-term asset
-pipeline. Content-hashed assets and immutable asset URLs remain planned work.
+Flattened DATA values are applied after these definitions. Assets are linked
+with `@@ASSET_`, which puts a hash of their content in the file name, so no
+variable is needed for cache busting. The project version is bumped with
+`pnpm version patch|minor|major` when the application code changes.
 
 ### Global Replacements
 
@@ -217,8 +215,14 @@ its output.
 ### CSS and JavaScript Composition
 
 `css/styles.css` and `js/scripts.js` are rendered through Altair and include
-private partials with `@@ELEM_`. They are not part of Route Cache v1. Static
-files beneath `public/` are served directly.
+private partials with `@@ELEM_`. `globals/_head.html` and `globals/_footer.html`
+link them with `@@ASSET_css/styles.css` and `@@ASSET_js/scripts.js`, so pages
+reference `/css/styles.<hash>.css` and `/js/scripts.<hash>.js`. Altair's asset
+store processes each once per version; in production the current hash is
+cached for a year, and the space watcher or `SIGHUP` refreshes pages and
+assets together after a deploy. Static files beneath `public/` are served
+directly and are not hashed. Run `pnpm assets:check` (with the production
+environment) before a deploy to catch asset errors.
 
 ### Tailwind CSS
 

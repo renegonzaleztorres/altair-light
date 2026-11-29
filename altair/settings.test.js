@@ -49,7 +49,6 @@ const createConfigFixture = async () => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'altair-settings-'));
   await mkdir(path.join(cwd, 'config'));
   await writeFile(path.join(cwd, 'config', 'default.json'), JSON.stringify({
-    version: 'fixture',
     enableRouteCache: true,
     feature: { source: 'default', retained: true }
   }));
@@ -136,7 +135,7 @@ test('settings reject a node-config environment that disagrees with NODE_ENV', a
 
 test('the complete settings tree is immutable', () => {
   const settings = createSettings({
-    applicationConfig: { version: 'test', custom: { enabled: true } },
+    applicationConfig: { custom: { enabled: true } },
     env: { NODE_ENV: 'development' }
   });
   assert.equal(Object.isFrozen(settings), true);
@@ -146,7 +145,7 @@ test('the complete settings tree is immutable', () => {
 
 test('ignored route-cache cookies are validated, normalized, and immutable', () => {
   const settings = createSettings({
-    applicationConfig: { version: 'test' },
+    applicationConfig: {},
     env: {
       NODE_ENV: 'development',
       ROUTE_CACHE_IGNORED_COOKIES: '_ga, _ga_*, _gid, _ga'
@@ -158,10 +157,22 @@ test('ignored route-cache cookies are validated, normalized, and immutable', () 
   for (const value of ['*', '_ga,,_gid', '_ga_*_suffix', 'session id']) {
     assert.throws(
       () => createSettings({
-        applicationConfig: { version: 'test' },
+        applicationConfig: {},
         env: { NODE_ENV: 'development', ROUTE_CACHE_IGNORED_COOKIES: value }
       }),
       /ROUTE_CACHE_IGNORED_COOKIES/
     );
+  }
+});
+
+test('the project version comes from package.json', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'altair-version-'));
+  try {
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'site', version: '2.3.4' }));
+    assert.equal(createSettings({ env: { NODE_ENV: 'production' }, appRootPath: root }).appVersion, '2.3.4');
+    await rm(path.join(root, 'package.json'));
+    assert.equal(createSettings({ env: { NODE_ENV: 'production' }, appRootPath: root }).appVersion, '', 'no package.json, no version');
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

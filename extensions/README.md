@@ -88,8 +88,9 @@ are set up by hand:
      invalid settings throw in `setup` so startup stops with a clear message.
    - **Secrets come from `api.env('NAME')`**, never from config files.
    - **Transforms and `vars` depend only on path, content and config.** Pages
-     are cached and served to every visitor; per-request behavior belongs in
-     `addMiddleware`.
+     and processed stylesheets and scripts are cached and served to every
+     visitor; per-request behavior belongs in `addMiddleware`, and output that
+     changes for another reason calls `api.invalidateRouteCache()`.
    - **No new npm dependencies** unless the README says why.
    - **The README explains every setup step**: code, config, `.env`, how to
      verify, and how to turn it off.

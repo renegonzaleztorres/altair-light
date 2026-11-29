@@ -10,6 +10,7 @@
     "test:extensions": "node --test \"extensions/**/*.test.js\" \"web-app/extensions/**/*.test.js\"",
     "test:app": "node --test \"tests/**/*.test.js\"",
     "media:publish": "node altair/media-publisher-cli.js",
+    "assets:check": "node altair/assets-check-cli.js",
     "css:build": "node extensions/tailwind/build.js",
     "css:check": "node extensions/tailwind/build.js --check",
     "extension:add": "node extensions/add.js",

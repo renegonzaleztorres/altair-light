@@ -14,6 +14,7 @@ import { ExtensionRunner } from './extensions.js';
 import Lib from './lib.js';
 import { createMediaRedirectUrl, mediaRequestTarget, resolveMediaConfiguration } from './media-config.js';
 import { loadSettings } from './settings.js';
+import { ALTAIR_VERSION } from './version.js';
 import SpaceWatcher from './space-watcher.js';
 
 class HTTPServer extends Lib {
@@ -479,7 +480,7 @@ class HTTPServer extends Lib {
         }, (info) => {
           this.server.off('error', onError);
           this.readout(
-            `${this.settings.appName} ${this.settings.nodeEnv} server listening on ${this.settings.host}:${info.port}`,
+            `${this.describeBuild()} ${this.settings.nodeEnv} server listening on ${this.settings.host}:${info.port}`,
             'Start'
           );
           this.readout(`${this.settings.activeSpace}`, 'Space');
@@ -518,6 +519,14 @@ class HTTPServer extends Lib {
     }
 
   } // start
+
+  // describeBuild : name, version (package.json) and Altair version, e.g. "altair-light 1.4.2 (Altair 4.5.0)"
+  describeBuild() {
+
+    const { appName, appVersion } = this.settings;
+    return `${appName}${appVersion ? ` ${appVersion}` : ''} (Altair ${ALTAIR_VERSION})`;
+
+  } // describeBuild
 
   // shutdown : idempotently release all server and watcher resources
   async shutdown({ exitProcess = false } = {}) {

@@ -20,16 +20,14 @@ Source code: https://github.com/renegonzaleztorres/altair-light.git
 
 ### Config File
 
-You must create a `default.json` file in a `/config` directory.
-At minimum, it should contain:
+You must create a `default.json` file in a `/config` directory. It may be
+empty (`{}`); extension blocks such as `"extensions": { "tailwind": {} }` go
+there.
 
-```json
-{
-  "version": "1.0.0"
-}
-```
-
--	"version" — a user-defined project version string.
+The project version is the `version` in `package.json` (bump it with
+`pnpm version patch|minor|major` when the application code changes). It is
+`settings.appVersion` and appears in the startup line:
+`altair-light 1.4.2 (Altair 4.5.0) production server listening on …`.
 
 The complete merged configuration is exposed as the immutable `this.settings`
 object. `config/default.json` is merged with `config/<NODE_ENV>.json`; explicit
@@ -185,6 +183,48 @@ existing DATA path watcher remains available. `reloadActiveSpace()` and
 or cache-only-clear administration command. Managed media and `.altair`
 publisher state are excluded from watcher events and reconciliation snapshots
 because they do not alter cached HTML.
+
+### Hashed Assets
+
+Link stylesheets and scripts with `@@ASSET_` instead of a plain path:
+
+```html
+<link href="@@ASSET_css/styles.css" rel="stylesheet">
+<script src="@@ASSET_js/scripts.js" defer></script>
+```
+
+Pages then link `/css/styles.3f9a1c0b7e42.css`: the name carries a hash of the
+processed file, so a new version gets a new URL. Altair processes each asset
+once per version (templates, minifying, extension hooks) and keeps it in
+memory; there is no build step. Any public `.css` or `.js` file of the active
+space can be linked, from pages, components, and other stylesheets and
+scripts, so `import` statements and `import()` calls can use hashed names too:
+
+```js
+import { setup } from '@@ASSET_js/lib/setup.js';
+```
+
+In production the current hash is cached for a year (`immutable`), and the
+previous two versions of each asset stay available by hash for pages rendered
+before a change. Any other hash gets the current file with `no-cache`, and the
+plain name (`/css/styles.css`) gets `no-cache` with an ETag. Development links
+the same names and never caches. After a deploy, the space watcher (or
+`SIGHUP`/`reloadActiveSpace()`) refreshes pages and assets together; without
+the route cache, a changed file is noticed on the next request.
+
+Assets that use `@@VAR_TIMESTAMP` or `@@VAR_TS` are linked by their plain names
+and processed on every request. Asset output must otherwise depend only on
+files, DATA and settings: an `additionalVarDefinitions()` or
+`applyGlobalReplacements()` override whose values change must call
+`invalidateRouteCache()`. File names such as `name.0123456789ab.css` (12 hex
+digits) are reserved. Files in the public folder are served as they are and
+are not hashed.
+
+Run `pnpm assets:check` before a deploy, with the environment you deploy
+(`NODE_ENV=production pnpm assets:check`). It processes every public asset and
+renders every public page, and exits with status 1 on processing errors,
+template errors in assets, and `@@ASSET_` links to missing files, invalid paths
+or loops; `--json` prints one structured result.
 
 ### HTTP Errors and Redirects
 

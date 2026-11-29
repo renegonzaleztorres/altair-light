@@ -4,6 +4,7 @@
 
 import { fs, path, loadTerser, loadCleanCSS } from './dependencies.js'
 import { createHash } from 'node:crypto';
+import AssetStore, { ASSET_IMMUTABLE, hashedAssetPath, isAssetPath, parseHashedAssetPath } from './asset-store.js';
 import HTTPServer from './http-server.js';
 import RenderCache from './render-cache.js';
 import Tarazed from './tarazed.js';
@@ -15,6 +16,11 @@ const NON_PAGE_EXTENSIONS = new Set([
   'xml', 'txt', 'webmanifest'
 ]);
 const COOKIE_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const TIME_SENSITIVE = /@@VAR_(?:TIMESTAMP|TS)(?![\w-])/i;
+const ASSET_TYPES = {
+  css: { contentType: 'text/css; charset=UTF-8', name: 'stylesheet', resourceType: 'css', source: 'renderCSS' },
+  js: { contentType: 'application/javascript; charset=UTF-8', name: 'javascript', resourceType: 'javascript', source: 'renderJS' }
+};
 
 class WebServer extends HTTPServer {
 
@@ -23,6 +29,9 @@ class WebServer extends HTTPServer {
     super(options);
     this.tarazed = null;
     this.renderCache = null;
+    this.assetStore = null;
+    this.assetIssues = null; // an array collects asset problems instead of logging them (pnpm assets:check)
+    this.reportedAssetIssues = new Set();
     this.applicationInitialized = false;
     if (this.settings) this.initializeApplication();
 
@@ -31,7 +40,18 @@ class WebServer extends HTTPServer {
   initializeApplication() {
 
     if (this.applicationInitialized) return;
-    this.tarazed = new Tarazed({ appPath: path.join(this.settings.appRootPath, this.settings.activeSpace), readoutCallback: this.readout });
+    this.assetStore = new AssetStore({
+      process: (assetPath) => this.processAsset(assetPath),
+      readout: (message) => this.readout(message, 'Assets')
+    });
+    this.tarazed = new Tarazed({
+      appPath: path.join(this.settings.appRootPath, this.settings.activeSpace),
+      readoutCallback: (message, tag) => {
+        if (tag === 'Error') this.assetStore.recordMessage(message);
+        this.readout(message, tag);
+      },
+      fileReadCallback: this.assetStore.recordFile
+    });
     this.renderCache = new RenderCache({
       settings: this.settings,
       readoutCallback: this.settings.routeCacheDebug ? (message) => this.routeCacheReadout(message) : null
@@ -199,7 +219,8 @@ class WebServer extends HTTPServer {
     data = await this.tarazed.replaceElemTags(data);
     data = await this.tarazed.replaceRepeatTags(data);
     data = await this.tarazed.replaceDataTags(data);
-    const timeSensitive = /@@VAR_(?:TIMESTAMP|TS)(?![\w-])/i.test(data);
+    const timeSensitive = TIME_SENSITIVE.test(data);
+    data = await this.tarazed.replaceAssetTags(data, (assetPath) => this.assetUrl(assetPath));
     data = this.tarazed.replaceVarTags(data, this.varDefinitions({ currentPath, ...variables }));
     if (this.settings.minify) data = data.replace(/<!--[\s\S]*?-->/g, '');
     if (this.extensionRunner) {
@@ -317,8 +338,11 @@ class WebServer extends HTTPServer {
 
   } // routeCacheReadout
 
+  // invalidateRouteCache : clear rendered pages and the current version of every asset
   invalidateRouteCache(reason = 'unspecified') {
 
+    this.assetStore?.invalidate(reason);
+    this.reportedAssetIssues.clear();
     return this.renderCache.invalidateAll(reason);
 
   } // invalidateRouteCache
@@ -326,84 +350,145 @@ class WebServer extends HTTPServer {
   closeRouteCache() {
 
     if (this.renderCache) this.renderCache.close();
+    if (this.assetStore) this.assetStore.close();
 
   } // closeRouteCache
 
-  // renderCSS : render css scripts
-  async renderCSS(p, context) {
+  // renderCSS : serve a stylesheet of the active space
+  renderCSS(p, context) {
 
-    try {
-      if (!this.pageNameValidation(p)) {
-        return this.notFound(context, { path: context.req.path, reason: 'stylesheet-invalid', resourceType: 'css' });
-      }
-      let filePath = this.resolveActiveSpaceFile(p);
-      let data = await fs.readFile(filePath, 'utf8'); // UTF-8: (8-bit Unicode Transformation Format)
-      data = await this.tarazed.replaceElemTags(data);
-      data = await this.tarazed.replaceRepeatTags(data);
-      data = await this.tarazed.replaceDataTags(data);
-      data = this.tarazed.replaceVarTags(data, this.varDefinitions({ currentPath: p }));
-      if (this.settings.minify) { // Minify CSS, when specified
-        const CleanCSS = await loadCleanCSS();
-        let minified = new CleanCSS().minify(data);
-        if (minified.errors && minified.errors.length > 0)
-          throw new Error(`CSS minification error(s) > ${minified.errors.join(', ')}`);
-        data = minified.styles;
-      } // if
-      if (this.extensionRunner) data = await this.extensionRunner.transform('css', data, { path: p });
-      data = await this.applyGlobalReplacements({ content: data, type: 'css', routePath: p });
-      return context.body(data, 200, { 'Content-Type': 'text/css; charset=UTF-8' });
-    }
-    catch (err) {
-      if (err.code === 'ENOENT') // “Error NO ENTry” or “No such file or directory”
-        return this.notFound(context, { path: context.req.path, reason: 'stylesheet-missing', resourceType: 'css' });
-      else // Other errors
-        return this.serverError(context, err, {
-          path: context.req.path,
-          source: 'renderCSS',
-          resourceType: 'css'
-        });
-    } // try
-
-    return;
+    return this.renderAsset(p, context, 'css');
 
   } // renderCSS
 
-  // renderJS : render js scripts
-  async renderJS(p, context) {
+  // renderJS : serve a script of the active space
+  renderJS(p, context) {
 
-    try{
-      if (!this.pageNameValidation(p)) {
-        return this.notFound(context, { path: context.req.path, reason: 'javascript-invalid', resourceType: 'javascript' });
-      }
-      let filePath = this.resolveActiveSpaceFile(p);
-      let data = await fs.readFile(filePath, 'utf8'); // UTF-8: (8-bit Unicode Transformation Format)
-      data = await this.tarazed.replaceElemTags(data);
-      data = await this.tarazed.replaceRepeatTags(data);
-      data = await this.tarazed.replaceDataTags(data);
-      data = this.tarazed.replaceVarTags(data, this.varDefinitions({ currentPath: p }));
-      if (this.settings.minify) { // Minify JS, when specified
-        const { minify } = await loadTerser();
-        const minified = await minify(data); // terser 5 throws on errors; the catch below handles them
-        data = minified.code;
-      } // if
-      if (this.extensionRunner) data = await this.extensionRunner.transform('js', data, { path: p });
-      data = await this.applyGlobalReplacements({ content: data, type: 'js', routePath: p });
-      return context.body(data, 200, { 'Content-Type': 'application/javascript; charset=UTF-8' });
-    }
-    catch (err) {
-      if (err.code === 'ENOENT') // “Error NO ENTry” or “No such file or directory”
-        return this.notFound(context, { path: context.req.path, reason: 'javascript-missing', resourceType: 'javascript' });
-      else // Other errors
-        return this.serverError(context, err, {
-          path: context.req.path,
-          source: 'renderJS',
-          resourceType: 'javascript'
-        });
-    } // try
-
-    return;
+    return this.renderAsset(p, context, 'js');
 
   } // renderJS
+
+  // renderAsset : serve a stylesheet or script by its plain name (css/styles.css) or its
+  // hashed name (css/styles.<hash>.css). In production the current hash, or a previous one
+  // the asset store still holds, is cached for a year; any other hash gets the current file,
+  // which must not be pinned under that name; the plain name is always revalidated.
+  // Development never caches.
+  async renderAsset(p, context, type) {
+
+    const { name, resourceType, source } = ASSET_TYPES[type];
+    const normalized = this.normalizeContentPath(p);
+    const hashed = normalized ? parseHashedAssetPath(normalized) : null;
+    const assetPath = hashed?.assetPath ?? normalized;
+    if (!assetPath || !this.pageNameValidation(assetPath)) {
+      return this.notFound(context, { path: context.req.path, reason: `${name}-invalid`, resourceType });
+    }
+    const development = this.settings.nodeEnv === 'development';
+    const previous = () => (hashed && !development ? this.assetStore.version(assetPath, hashed.hash) : null);
+
+    let asset;
+    try {
+      asset = await this.assetStore.get(assetPath);
+    }
+    catch (err) {
+      const version = previous();
+      if (version) return this.createAssetResponse(context, version, type, ASSET_IMMUTABLE);
+      if (err.code === 'ENOENT') // “Error NO ENTry” or “No such file or directory”
+        return this.notFound(context, { path: context.req.path, reason: `${name}-missing`, resourceType });
+      return this.serverError(context, err, { path: context.req.path, source, resourceType });
+    } // try
+
+    if (development) return this.createAssetResponse(context, asset, type, 'no-store');
+    if (!hashed) return this.createAssetResponse(context, asset, type, 'no-cache');
+    if (hashed.hash === asset.hash) return this.createAssetResponse(context, asset, type, ASSET_IMMUTABLE);
+    const version = previous();
+    if (version) return this.createAssetResponse(context, version, type, ASSET_IMMUTABLE);
+    return this.createAssetResponse(context, asset, type, 'no-cache');
+
+  } // renderAsset
+
+  createAssetResponse(context, version, type, cacheControl) {
+
+    const headers = {
+      'Content-Type': ASSET_TYPES[type].contentType,
+      'Cache-Control': cacheControl,
+      'ETag': version.etag
+    };
+    if (cacheControl !== 'no-store' && this.etagMatches(context.req.header('If-None-Match'), version.etag)) {
+      return context.body(null, 304, headers);
+    }
+    if (context.req.method.toUpperCase() === 'HEAD') return context.body(null, 200, headers);
+    return context.body(version.body, 200, headers);
+
+  } // createAssetResponse
+
+  // processAsset : one stylesheet or script through the template, minify, extension and
+  // global replacement steps; the asset store keeps the result and the files it was read from
+  async processAsset(assetPath) {
+
+    const type = assetPath.endsWith('.css') ? 'css' : 'js';
+    const routePath = `/${assetPath}`;
+    let data = await this.tarazed.readSpaceFile(this.resolveActiveSpaceFile(assetPath)); // UTF-8
+    data = await this.tarazed.replaceElemTags(data);
+    data = await this.tarazed.replaceRepeatTags(data);
+    data = await this.tarazed.replaceDataTags(data);
+    const timeSensitive = TIME_SENSITIVE.test(data);
+    data = await this.tarazed.replaceAssetTags(data, (linkedPath) => this.assetUrl(linkedPath));
+    data = this.tarazed.replaceVarTags(data, this.varDefinitions({ currentPath: routePath }));
+    if (this.settings.minify && type === 'css') {
+      const CleanCSS = await loadCleanCSS();
+      const minified = new CleanCSS().minify(data);
+      if (minified.errors && minified.errors.length > 0)
+        throw new Error(`CSS minification error(s) > ${minified.errors.join(', ')}`);
+      data = minified.styles;
+    }
+    if (this.settings.minify && type === 'js') {
+      const { minify } = await loadTerser();
+      data = (await minify(data)).code; // terser 5 throws on errors
+    }
+    if (this.extensionRunner) data = await this.extensionRunner.transform(type, data, { path: routePath });
+    data = await this.applyGlobalReplacements({ content: data, type, routePath });
+    return { body: data, timeSensitive };
+
+  } // processAsset
+
+  // assetUrl : the URL an @@ASSET_ tag links: the hashed name, or the plain name when the
+  // asset uses @@VAR_TIMESTAMP, cannot be processed, or links back to itself (UNDEFINED
+  // for a path that is not a public stylesheet or script)
+  async assetUrl(rawPath) {
+
+    const assetPath = this.normalizeContentPath(rawPath);
+    if (!assetPath || !isAssetPath(assetPath) || !this.pageNameValidation(assetPath) || parseHashedAssetPath(assetPath)) {
+      this.reportAssetIssue('error', rawPath, 'is not a public .css or .js file path in the active space');
+      return 'UNDEFINED';
+    }
+    const plain = `/${assetPath}`;
+    try {
+      const asset = await this.assetStore.get(assetPath);
+      if (!asset.timeSensitive) return `/${hashedAssetPath(assetPath, asset.hash)}`;
+      this.reportAssetIssue('warning', assetPath, 'uses @@VAR_TIMESTAMP or @@VAR_TS, so it is linked by its plain name and processed on every request');
+    } catch (error) {
+      if (error.code === 'ALT_ASSET_CYCLE') this.reportAssetIssue('error', assetPath, `is in a loop of @@ASSET_ links (${error.chain.join(' → ')}), so it is linked by its plain name`);
+      else if (error.code === 'ENOENT') this.reportAssetIssue('error', assetPath, 'does not exist, so it is linked by its plain name');
+      else this.reportAssetIssue('error', assetPath, `could not be processed, so it is linked by its plain name: ${error.message}`);
+    }
+    return plain;
+
+  } // assetUrl
+
+  // reportAssetIssue : log an asset problem once (until the next invalidation), or collect it
+  reportAssetIssue(level, assetPath, message) {
+
+    const issue = { level, path: assetPath, message, from: this.assetStore.processing() };
+    if (this.assetIssues) {
+      this.assetIssues.push(issue);
+      return;
+    }
+    const key = `${level}\0${assetPath}\0${message}`;
+    if (this.reportedAssetIssues.has(key)) return;
+    this.reportedAssetIssues.add(key);
+    console.warn(`[Assets] ${this.safeLogValue(assetPath)} ${message}`);
+
+  } // reportAssetIssue
 
   // applyGlobalReplacements : final content replacement hook (override as needed)
   async applyGlobalReplacements({ content, type, routePath } = {}) {

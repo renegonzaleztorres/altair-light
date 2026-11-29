@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-11-28
+
+### Added
+- `@@ASSET_css/styles.css` links a stylesheet or script of the active space under a name that carries a hash of its processed content, such as `/css/styles.3f9a1c0b7e42.css`. It works in pages, components and inside other stylesheets and scripts, so `import` statements and `import()` calls can link hashed files too; a file that links another one gets a new hash when the other one changes
+- An asset store keeps each processed stylesheet and script in memory with its hash, instead of processing it on every request. Before each use it compares the size, modification time and inode of every file the asset was built from (the file, its `@@ELEM_` pieces, `@@DATA_` files and linked assets), so a change is noticed without the watcher. A result whose files changed while they were read is not kept
+- In production the current hash is served with `Cache-Control: public, max-age=31536000, immutable`. The previous two versions of each asset stay available by hash with the same caching, so pages rendered before a change (open tabs, CDN copies, another server mid-deploy) get exactly the files they were rendered with. Any other hash gets the current file with `no-cache`, and the plain name gets `no-cache` with an ETag and `304` revalidation. Development links the same hashed names and sends every asset with `no-store`
+- `pnpm assets:check` processes every public stylesheet and script and renders every public page as the server does, and fails on processing errors, template errors in assets, and `@@ASSET_` links to missing files, invalid paths or loops. It warns about assets that use `@@VAR_TIMESTAMP` and about files whose names the hashed route reserves; `--json` prints one structured result
+- Simultaneous requests for an asset that is not processed yet share one processing run
+- `settings.appVersion` is the `package.json` version, and the startup line names it with the Altair version: `altair-light 1.4.2 (Altair 4.5.0) production server listening on …`
+- Tarazed: `replaceAssetTags()` and a `fileReadCallback` option, awaited with each file's path before Tarazed reads it
+
+### Changed
+- `invalidateRouteCache()` also clears the current version of every asset, so the space watcher, DATA reloads, `SIGHUP`, `reloadActiveSpace()` and extensions that call it refresh assets as well as pages. Assets that use `@@VAR_YEAR` are processed again in a new year
+- Stylesheets and scripts are read through the same path check as `@@ELEM_`, so a symbolic link whose target is outside the active space is refused
+- Names of the form `name.<12 hex digits>.css` or `.js` are reserved for hashed assets: such a request is served as the asset `name.css` or `name.js`
+- `additionalVarDefinitions()` and extension `vars`, `transformCSS` and `transformJS` hooks must give the same output for the same files, DATA and settings, as page output already must for the route cache; code whose values change calls `invalidateRouteCache()`. Assets that use `@@VAR_TIMESTAMP` or `@@VAR_TS` are linked by their plain names and processed on every request
+
+### Removed
+- The `version` key of `config/default.json`; the project version is the `package.json` version
+
 ## [4.4.0] - 2026-11-24
 
 ### Added

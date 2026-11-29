@@ -14,7 +14,7 @@ import path from 'path';
 
 class Tarazed {
   
-  constructor({ elemTagPrefix = '@@ELEM_', repeatTagPrefix = '@@REPEAT_', varTagPrefix = '@@VAR_', paramTagPrefix = '@@PARAM_', dataTagPrefix = '@@DATA_', appPath = '', readoutCallback = null } = {}) {
+  constructor({ elemTagPrefix = '@@ELEM_', repeatTagPrefix = '@@REPEAT_', varTagPrefix = '@@VAR_', paramTagPrefix = '@@PARAM_', dataTagPrefix = '@@DATA_', assetTagPrefix = '@@ASSET_', appPath = '', readoutCallback = null, fileReadCallback = null } = {}) {
 
     // Error if appPath is missing or blank
     if (typeof appPath !== 'string' || appPath.trim() === '') {
@@ -26,8 +26,10 @@ class Tarazed {
     this.varTagPrefix = varTagPrefix;
     this.paramTagPrefix = paramTagPrefix;
     this.dataTagPrefix = dataTagPrefix;
+    this.assetTagPrefix = assetTagPrefix;
     this.appPath = appPath;
     this.readoutCallback = readoutCallback;
+    this.fileReadCallback = fileReadCallback; // awaited with each file's path before it is read (the asset store tracks what an asset was built from)
 
   }
 
@@ -55,6 +57,7 @@ class Tarazed {
   // readSpaceFile : read a file resolved by resolveSpacePath, refusing symlinks
   // whose real target is outside the space
   readSpaceFile = async (resolvedPath) => {
+    if (this.fileReadCallback !== null) await this.fileReadCallback(resolvedPath);
     const [realRoot, realPath] = await Promise.all([fs.realpath(this.appPath), fs.realpath(resolvedPath)]);
     if (!realPath.startsWith(realRoot + path.sep)) {
       throw new Error('path resolves outside the active space');
@@ -630,6 +633,35 @@ class Tarazed {
     });
 
   } // replaceVarTags
+
+  // replaceAssetTags : replace asset tags with the URL resolveUrl gives for each path
+  // Example: @@ASSET_css/styles.css → /css/styles.3f9a1c0b7e42.css
+  // - @@ASSET_ is the prefix (case insensitive)
+  // - css/styles.css is a path inside the active space
+  // (string) s
+  // (function) resolveUrl : async (path) => URL; a rejected path becomes UNDEFINED
+  replaceAssetTags = async (s, resolveUrl) => {
+
+    if (typeof s !== 'string' || typeof resolveUrl !== 'function') { return s; }
+    const pattern = new RegExp(`${this.escapeRegex(this.assetTagPrefix)}[a-zA-Z0-9_.\\-\\/]+`, 'gi'); // Path characters only; a trailing period ends a sentence, not the path
+    const matches = s.match(pattern);
+    if (!matches) { return s; }
+
+    const replacements = new Map();
+    for (const token of new Set(matches)) {
+      const assetPath = token.replace(new RegExp(`^${this.escapeRegex(this.assetTagPrefix)}`, 'i'), '').replace(/\.+$/, '');
+      try {
+        replacements.set(token, `${await resolveUrl(assetPath)}${token.slice(this.assetTagPrefix.length + assetPath.length)}`);
+      } catch (err) {
+        if (this.readoutCallback !== null)
+          this.readoutCallback(`Resolving asset ${assetPath} > ${err.message ?? err}`, 'Error');
+        replacements.set(token, 'UNDEFINED');
+      }
+    }
+    pattern.lastIndex = 0;
+    return s.replace(pattern, (token) => replacements.get(token) ?? token);
+
+  } // replaceAssetTags
 
   // replaceParamTags : replace parameter tags in a string with corresponding values from an object (case sensitive!)
   // Example: @@PARAM_Class, @@PARAM_box_color, @@PARAM_box-color, ...

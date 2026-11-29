@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -9,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import HTTPServer from './http-server.js';
+import { createSettings } from './settings.js';
 import { createTestSettings } from './test/helpers.js';
+import { ALTAIR_VERSION } from './version.js';
 
 const altairDirectory = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.dirname(altairDirectory);
@@ -170,4 +173,11 @@ test('settings-ready initialization runs once and its failures reject startup', 
   const failing = new FailingServer({ settings: createTestSettings() });
   await assert.rejects(failing.start(), /application initialization failed/);
   assert.equal(failing.shuttingDown, true);
+});
+
+test('the startup line names the project version and the Altair version', () => {
+  const describe = (env) => new HTTPServer({ settings: createSettings({ env: { NODE_ENV: 'production', ...env }, appRootPath: projectRoot }) }).describeBuild();
+  const { version } = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
+  assert.equal(describe({}), `altair-light ${version} (Altair ${ALTAIR_VERSION})`);
+  assert.equal(describe({ APP_NAME: 'site' }), `site ${version} (Altair ${ALTAIR_VERSION})`);
 });

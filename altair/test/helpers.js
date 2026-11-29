@@ -20,7 +20,7 @@ const createTestSettings = (overrides = {}) => {
   if (host !== undefined) env.HOST = String(host);
   if (port !== undefined) env.PORT = String(port);
   return createSettings({
-    applicationConfig: { version: 'test', ...applicationConfig },
+    applicationConfig,
     env,
     appRootPath
   });

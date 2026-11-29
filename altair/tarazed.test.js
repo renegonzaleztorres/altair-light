@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -132,5 +132,42 @@ test('replaceDataTags treats pipe as a complete-token boundary', async () => {
     assert.equal(rendered, 'short|long');
   } finally {
     await rm(appPath, { recursive: true, force: true });
+  }
+});
+
+test('replaceAssetTags resolves each path once and keeps what follows the path', async () => {
+  const tarazed = new Tarazed({ appPath: process.cwd() });
+  const resolved = [];
+  const rendered = await tarazed.replaceAssetTags(
+    '<link href="@@ASSET_css/styles.css"> @@asset_css/styles.css. import("@@ASSET_js/app.js")',
+    async (assetPath) => {
+      resolved.push(assetPath);
+      return `/${assetPath.replace(/\.(css|js)$/, '.0123456789ab.$1')}`;
+    }
+  );
+  assert.equal(rendered, '<link href="/css/styles.0123456789ab.css"> /css/styles.0123456789ab.css. import("/js/app.0123456789ab.js")');
+  assert.deepEqual(resolved.sort(), ['css/styles.css', 'css/styles.css', 'js/app.js']);
+});
+
+test('replaceAssetTags turns a failed resolution into UNDEFINED and reports it', async () => {
+  const messages = [];
+  const tarazed = new Tarazed({ appPath: process.cwd(), readoutCallback: (message, tag) => messages.push(`${tag} ${message}`) });
+  const rendered = await tarazed.replaceAssetTags('@@ASSET_js/a.js', async () => { throw new Error('no'); });
+  assert.equal(rendered, 'UNDEFINED');
+  assert.deepEqual(messages, ['Error Resolving asset js/a.js > no']);
+  assert.equal(await tarazed.replaceAssetTags('no tags', async () => 'x'), 'no tags');
+});
+
+test('the file-read callback is awaited before each file Tarazed reads', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'altair-tarazed-'));
+  try {
+    await mkdir(path.join(root, 'parts'));
+    await writeFile(path.join(root, 'parts', '_piece.css'), 'piece');
+    const reads = [];
+    const tarazed = new Tarazed({ appPath: root, fileReadCallback: async (file) => reads.push(path.basename(file)) });
+    assert.equal(await tarazed.replaceElemTags('@@ELEM_parts/_piece.css @@ELEM_parts/_missing.css'), 'piece UNDEFINED');
+    assert.deepEqual(reads.sort(), ['_missing.css', '_piece.css'], 'a missing piece is reported too');
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

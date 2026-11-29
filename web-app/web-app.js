@@ -34,11 +34,9 @@ class WebApp extends WebServer{
   additionalVarDefinitions = () => {
 
     let v = {};
-    v.version = this.settings.version;
-    v.ver = this.settings.version;
+    v.version = this.settings.appVersion; // package.json version
     v.appname = this.settings.appName;
-    v.assetsversion = this.nowToJSONDateUTC();
-    
+
     return v;
 
   } // additionalVarDefinitions

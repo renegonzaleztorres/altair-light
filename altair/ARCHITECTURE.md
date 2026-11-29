@@ -2,7 +2,7 @@
 
 | Metadata | Value |
 | --- | --- |
-| Altair version | 4.4.0 |
+| Altair version | 4.5.0 |
 | Document owner | `altair/` module |
 | Purpose | Canonical framework architecture and LLM agent reference |
 | Application architecture | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
@@ -19,9 +19,10 @@ implementations belong in the repository-root `ARCHITECTURE.md`.
 Minimalist Node.js web server framework for AI-assisted development:
 - **File-based routing** - HTML files in `pages/` map to routes
 - **Component system** - Reusable HTML/CSS/JS via template tags
-- **Template engine (Tarazed)** - Five tag types: `@@ELEM_`, `@@REPEAT_`, `@@PARAM_`, `@@DATA_`, `@@VAR_`
+- **Template engine (Tarazed)** - Six tag types: `@@ELEM_`, `@@REPEAT_`, `@@PARAM_`, `@@DATA_`, `@@ASSET_`, `@@VAR_`
 - **Data cache (DATA.json)** - Environment-based config with hot-reload, variables auto-injected
 - **Route cache** - Optional, bounded in-memory cache for public file-backed HTML
+- **Hashed assets** - `@@ASSET_` links stylesheets and scripts under content-hashed names, cached for a year in production, with no build step
 - **Conventional HTTP errors** - Real `404`/`500` responses and optional private error pages
 - **Media publishing** - Explicit verified S3/R2 publication with stable `/media/...` URLs
 - **On-demand processing** - No build step; templates processed on cache misses
@@ -76,9 +77,9 @@ MINIFY=false
 DEBUG=true
 ```
 
-**2. Verify `config/default.json`**:
+**2. Verify `config/default.json`** (it may be empty; the project version is `package.json`'s):
 ```json
-{"version": "1.0.0"}
+{}
 ```
 
 **3. Create minimum files** (in order):
@@ -91,7 +92,7 @@ DEBUG=true
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>@@VAR_APPNAME</title>
-  <link href="/css/styles.css" rel="stylesheet">
+  <link href="@@ASSET_css/styles.css" rel="stylesheet">
 </head>
 <body>
   <header><h1>@@VAR_APPNAME</h1></header>
@@ -102,7 +103,7 @@ DEBUG=true
 ```html
   </main>
   <footer><p>© @@VAR_YEAR</p></footer>
-  <script src="/js/scripts.js"></script>
+  <script src="@@ASSET_js/scripts.js"></script>
 </body>
 </html>
 ```
@@ -164,9 +165,11 @@ Lib → HTTPServer → WebServer → WebApp
 - `this.tarazed` - Template engine instance
 - `routes()` - `GET /` → home, `GET *.css` → CSS, `GET *.js` → JS, `GET *` → HTML
 - `renderHTML(p, context)` - Apply cache eligibility, lookup/coalescing, rendering, and response construction
-- `renderHTMLBody(p)` - Process `@@ELEM_`, `@@REPEAT_`, `@@DATA_`, `@@VAR_`, minification, and global replacements
-- `renderCSS(p, context)` - Read CSS, process tags, minify with CleanCSS
-- `renderJS(p, context)` - Read JS, process tags, minify with Terser
+- `renderHTMLBody(p)` - Process `@@ELEM_`, `@@REPEAT_`, `@@DATA_`, `@@ASSET_`, `@@VAR_`, minification, and global replacements
+- `renderCSS(p, context)` / `renderJS(p, context)` - Serve a stylesheet or script by its plain or hashed name through `renderAsset()`, with the caching rules in [Hashed Assets](#hashed-assets)
+- `processAsset(assetPath)` - Read the asset, process tags (including `@@ASSET_`), minify with CleanCSS or Terser, run extension transforms and global replacements
+- `assetUrl(path)` - The URL an `@@ASSET_` tag links: the hashed name, or the plain name when the asset cannot be hashed
+- `this.assetStore` - `AssetStore` (`altair/asset-store.js`): processed assets, their hashes and the files they were built from
 - Optional packages load on demand (`altair/dependencies.js`): CleanCSS and Terser load on the first minified response when `MINIFY=true`, and `websocket-server.js` (with `ws`) loads at startup only when `ENABLE_WEBSOCKET=true`. A disabled feature adds nothing to process memory.
 - `pageNameValidation(p)` - Rejects traversal, malformed paths, and underscore-prefixed segments
 - `handleMissingPage()` - Application policy hook for missing HTML pages only
@@ -178,17 +181,19 @@ Lib → HTTPServer → WebServer → WebApp
 
 **WebApp** (`web-app/web-app.js`): Application customization
 - Extends WebServer
-- `additionalVarDefinitions()` - Adds version, ver, appname
+- `additionalVarDefinitions()` - Adds `version` (`package.json`) and `appname`
 
 **Tarazed** (`altair/tarazed.js`): Template engine
 - `replaceElemTags(s)` - Process `@@ELEM_path;{"param":"value"}` (async, recursive)
 - `replaceRepeatTags(s)` - Process `@@REPEAT_componentPath;dataPath#arrayPath;{"Param":"item.path"}` (async)
 - `replaceDataTags(s)` - Process `@@DATA_path/file.json#key.path?modifiers` (async)
+- `replaceAssetTags(s, resolveUrl)` - Process `@@ASSET_path/file.css` with a resolver the server supplies (async)
+- `fileReadCallback` - Optional constructor option, awaited with each file's path before Tarazed reads it; the asset store uses it to record what an asset was built from
 - `replaceVarTags(s, vD)` - Process `@@VAR_name` (case-insensitive)
 - `replaceParamTags(s, params)` - Process `@@PARAM_Name` (case-sensitive)
 - All tag families replace complete parsed tokens, so prefix-related names are independent of source order
 - Recursive element expansion detects repeated states and terminates after at most 50 passes
-- **Processing order:** 1) Elements (recursive, with params), 2) Repeat tags, 3) Data tags, 4) Variables
+- **Processing order:** 1) Elements (recursive, with params), 2) Repeat tags, 3) Data tags, 4) Assets, 5) Variables
 
 **Media publisher** (`altair/media-publisher.js`, CLI-only):
 - Derives media and manifest paths from the selected active space
@@ -212,9 +217,7 @@ With Route Cache enabled, the HTML flow becomes: eligibility check → cache
 lookup → ETag comparison → cached `200`/`304`, or one coalesced
 `renderHTMLBody()` call on a miss → generation-safe storage → response.
 
-**CSS Request:** Route → `renderCSS()` → Validate → Read → `replaceElemTags()` → `replaceRepeatTags()` → `replaceDataTags()` → `replaceVarTags()` → Minify (CleanCSS, optional) → extension `transformCSS` → `applyGlobalReplacements()` → Send
-
-**JS Request:** Route → `renderJS()` → Validate → Read → `replaceElemTags()` → `replaceRepeatTags()` → `replaceDataTags()` → `replaceVarTags()` → Minify (Terser, optional) → extension `transformJS` → `applyGlobalReplacements()` → Send
+**CSS/JS Request:** Route → `renderCSS()`/`renderJS()` → `renderAsset()` → Validate (a `name.<hash>.css` request names the asset `name.css`) → asset store: current version when every file it was built from is unchanged, otherwise one shared `processAsset()` run: Read → `replaceElemTags()` → `replaceRepeatTags()` → `replaceDataTags()` → `replaceAssetTags()` → `replaceVarTags()` → Minify (CleanCSS or Terser, optional) → extension `transformCSS`/`transformJS` → `applyGlobalReplacements()` → keep → Send with the hash's `Cache-Control`
 
 **Media Request:** static `PUBLIC_LOCATION` lookup → local media response when
 present → optional safe `307` to `MEDIA_CDN_BASE_URL` after a miss → normal
@@ -299,11 +302,62 @@ alter cached HTML under the framework contract. This prevents large media
 libraries and publisher lock/manifest writes from consuming snapshot memory or
 invalidating the HTML route cache.
 
+Every invalidation (watcher batch, DATA reload, `SIGHUP`, `reloadActiveSpace()`,
+an extension's `invalidateRouteCache()`) also clears the current version of
+each hashed asset, so pages and the assets they link are refreshed together.
+
 Watcher ownership is exclusive: full-space watching owns DATA observation;
 otherwise `ENABLE_DATA_WATCH=true` uses the specialized path-polling watcher.
 `reloadActiveSpace()` or Unix `SIGHUP` is the deployment backstop. Shutdown
 closes all watchers, timers, in-flight cache state, WebSockets, and HTTP state.
 There is no user-facing cache inspection or cache-only clear command.
+
+## Hashed Assets
+
+`@@ASSET_css/styles.css` in a page, component, stylesheet or script links the
+asset under a name that carries the first 12 hex digits of the SHA-256 of its
+processed content: `/css/styles.3f9a1c0b7e42.css`. Any public `.css` or `.js`
+file of the active space can be linked; paths with a `_` segment, other
+extensions and paths outside the space render `UNDEFINED`.
+
+`AssetStore` (`altair/asset-store.js`) keeps each processed asset with its hash
+and the files it was built from: the asset, its `@@ELEM_` pieces, `@@DATA_`
+and `@@REPEAT_` files, and the files of assets it links with `@@ASSET_`. Before
+each use it compares their size, modification time and inode (a missing piece
+counts, so creating it is a change), and processes the asset again when one
+differs, so changes are noticed with or without the watcher. A result whose
+files changed while they were read is used once but not kept. Simultaneous
+top-level requests share one run; a nested `@@ASSET_` never waits on another
+run, so loops are detected (`ALT_ASSET_CYCLE`) instead of deadlocking. The
+store also processes assets again in a new year, for `@@VAR_YEAR`.
+
+| Request | Production | Development |
+| --- | --- | --- |
+| Current hash | `public, max-age=31536000, immutable` | `no-store` |
+| One of the previous two versions | That version, `immutable` | Current file, `no-store` |
+| Any other hash | Current file, `no-cache` | Current file, `no-store` |
+| Plain name (`/css/styles.css`) | `no-cache`, ETag, `304` revalidation | `no-store` |
+
+Previous versions keep pages rendered before a change working with exactly the
+files they were rendered with (open tabs, CDN copies of HTML, another server
+mid-deploy). They live in memory, so a restart forgets them and an old hash
+then gets the current file with `no-cache`. A response whose content does not
+match the requested hash is never marked immutable, so a CDN cannot keep the
+wrong file. The same files and settings give the same hash on every server.
+
+An asset whose content uses `@@VAR_TIMESTAMP` or `@@VAR_TS` cannot be hashed:
+it is linked by its plain name and processed on every request. An asset that
+is missing, fails to process or closes a loop is linked by its plain name. Each
+of these is logged once as an `[Assets]` warning until the next invalidation.
+Requests for `name.<12 hex digits>.css` or `.js` are always treated as hashed
+names, so such file names are reserved. `pnpm assets:check`
+(`altair/assets-check.js`) processes every public asset and renders every
+public page with the project's `WebApp`, and exits with status 1 on errors.
+
+Files in `PUBLIC_LOCATION` are served as they are and are not hashed. Imports
+and runtime loads that use plain paths are served with `no-cache`; link them
+with `@@ASSET_` to hash them. Memory use is the processed size of each asset,
+up to three versions each; `assetStore.stats()` reports it.
 
 ## Media Publishing and CDN Delivery
 
@@ -411,6 +465,13 @@ serves as a media proxy.
 - On error: `'UNDEFINED'`
 - Direct or indirect include cycles terminate as `'UNDEFINED'`; nesting is bounded to 50 expansion passes
 
+**`@@ASSET_path/file.css`** - Link a stylesheet or script by a content-hashed name (case-insensitive tag)
+- Path relative to `activeSpace`; must be a public `.css` or `.js` file (no `_` segment)
+- Output: `/path/file.<hash>.css`; a trailing period ends the path (`@@ASSET_js/a.js.` → `/js/a.<hash>.js.`)
+- Works inside stylesheets and scripts too: `import { x } from "@@ASSET_js/lib.js"`, `import("@@ASSET_js/chart.js")`
+- Falls back to the plain name (`/path/file.css`) when the asset uses `@@VAR_TIMESTAMP`, is missing, fails, or closes a loop; an invalid path renders `'UNDEFINED'`
+- See [Hashed Assets](#hashed-assets)
+
 **`@@VAR_variablename`** - Insert variable (case-insensitive, supports hyphens/underscores)
 - Default: `'UNDEFINED'` if not found
 - Built-in: `year`, `timestamp`, `ts`, `currentpath`
@@ -460,7 +521,8 @@ REPEAT tokens and is not part of either token.
 2. `@@PARAM_` tags (within each included element)
 3. `@@REPEAT_` tags (array-driven component repetition)
 4. `@@DATA_` tags (after include expansion and repetition)
-5. `@@VAR_` tags (last step)
+5. `@@ASSET_` tags (so included pieces can link assets)
+6. `@@VAR_` tags (last step)
 
 ### `@@DATA_` Quick Rules (For AI Agents)
 - Use `#` to target a key path: `@@DATA_data/_about-content.json#bio`
@@ -584,10 +646,16 @@ DEBUG=true
 `HOST` defaults to `127.0.0.1`, limiting access to the local machine. This is the recommended production setting behind Nginx or another reverse proxy. Set `HOST=0.0.0.0` only when Docker, containers, VMs, LAN development, or another deployment explicitly requires access through all IPv4 interfaces.
 
 ### Config Files
-`config/default.json` (required):
+`config/default.json` (required; may be `{}`):
 ```json
-{"version": "1.0.0"}
+{"extensions": {"tailwind": {}}}
 ```
+
+The project version is `package.json`'s `version` (`pnpm version
+patch|minor|major`), available as `settings.appVersion` and read once at
+startup, so it names the application code, not the space content. It appears
+in the startup line:
+`altair-light 1.4.2 (Altair 4.5.0) production server listening on …`.
 
 Environment-specific: `development.json`, `production.json`, `staging.json`.
 dotenv runs before node-config, so `.env` can select the file for local use;
@@ -628,7 +696,7 @@ All DATA.json values available as `@@VAR_*` in templates (after flattening).
 Every merged `config/*.json` key is available via `this.settings`, together
 with validated framework fields such as `appName`, `nodeEnv`, `host`, `port`,
 `activeSpace`, `publicLocation`, `pagesLocation`, `dataLocation`, `dataFile`,
-`enableDataWatch`, `debug`, `minify`, `appRootPath`, and `version`. The object
+`enableDataWatch`, `debug`, `minify`, `appRootPath` and `appVersion`. The object
 and all nested values are immutable and shared with composed framework
 services.
 
@@ -866,11 +934,13 @@ Tests use it to serve requests in-process.
 
 ### The cache contract
 
-Rendered pages are stored in the route cache **after** transforms and
-variables run, then served to every visitor. So `transformHTML`,
+Rendered pages are stored in the route cache, and processed stylesheets and
+scripts in the asset store (always, in every environment), **after** transforms
+and variables run, then served to every visitor. So `transformHTML`,
 `transformCSS`, `transformJS` and `vars` may depend **only on the path, the
 content and configuration**, never on the request (cookies, headers, query,
-user). Per-request behavior belongs in `addMiddleware`, which runs on every
+user) or the clock. When an extension's output changes for another reason, it
+calls `invalidateRouteCache()`, which clears both. Per-request behavior belongs in `addMiddleware`, which runs on every
 request, including cached ones. Extensions that derive data from content
 rebuild it in `contentChanged`.
 
@@ -957,6 +1027,12 @@ Usage: `@@ELEM_components/callout/_callout.html;{"Type":"success","Title":"Done"
 ```javascript
 @@ELEM_js/_scripts/_app.js
 @@ELEM_components/callout/_callout.js
+```
+
+A component may instead link its own file from its HTML, which then loads only
+on pages that use it (a module runs once per URL, however often it is linked):
+```html
+<script type="module" src="@@ASSET_components/callout/callout.js"></script>
 ```
 
 ### Pattern 4: DATA.json Variables
@@ -1199,6 +1275,8 @@ Override `additionalRoutes()` in `web-app/web-app.js`; use Hono methods such as 
 
 **CSS/JS not minifying:** Check `MINIFY=true` in `.env`, review logs, validate syntax
 
+**Asset linked by its plain name instead of a hash:** Look for an `[Assets]` warning, or run `pnpm assets:check`; the asset uses `@@VAR_TIMESTAMP`, is missing, fails to process, or closes an `@@ASSET_` loop
+
 **Static files 404:** Ensure files in `{activeSpace}/public/`, verify `PUBLIC_LOCATION="public"` in `.env`
 
 ---
@@ -1216,6 +1294,8 @@ Override `additionalRoutes()` in `web-app/web-app.js`; use Hono methods such as 
 | `web-app/extensions/` | Site-specific extensions |
 | `altair/settings.js` | Validated immutable settings loader |
 | `altair/tarazed.js` | Template engine |
+| `altair/asset-store.js` | Processed, hashed stylesheets and scripts |
+| `altair/assets-check.js` | `pnpm assets:check` |
 | `.env` | Environment variables |
 | `config/default.json` | Base config |
 | `spaces/{name}/pages/` | HTML pages |
@@ -1231,6 +1311,7 @@ Override `additionalRoutes()` in `web-app/web-app.js`; use Hono methods such as 
 | Element+Params | `@@ELEM_path/file.html;{"K":"v"}` | No/Yes |
 | Repeat | `@@REPEAT_component/path.html;data/file.json#items` | No |
 | Data | `@@DATA_path/file.json#key.path?mods` | Selector Yes (`ci=true` optional) |
+| Asset | `@@ASSET_css/styles.css` | No |
 | Variable | `@@VAR_name` | No |
 | Parameter | `@@PARAM_Name` | Yes |
 
@@ -1241,7 +1322,7 @@ Override `additionalRoutes()` in `web-app/web-app.js`; use Hono methods such as 
 | `@@VAR_timestamp` | ISO string | `nowToJSONDateUTC()` |
 | `@@VAR_ts` | ISO string | Alias |
 | `@@VAR_appname` | App name | `WebApp.additionalVarDefinitions()` |
-| `@@VAR_version` | Version | `WebApp.additionalVarDefinitions()` |
+| `@@VAR_version` | `package.json` version | `WebApp.additionalVarDefinitions()` |
 | `@@VAR_currentpath` | Path (Route) | `WebServer.varDefinitions()` |
 | `@@VAR_*` | Any value | DATA.json (flattened, e.g., `contact_email`) |
 
@@ -1261,16 +1342,17 @@ the validated framework runtime fields, including `nodeEnv`, `host`, `port`,
 - File-backed JSON selectors via `@@DATA_` tags
 - Variables via `@@VAR_` tags (includes DATA.json auto-injection)
 - Parameters via `@@PARAM_` tags
+- Content-hashed stylesheet and script links via `@@ASSET_` tags
 - Reusable features through the extension API (`static extensions` plus an `extensions.<key>` config block)
 - DATA.json: environment-based config with hot-reload, nested objects flattened
-- Processing order: Elements/Parameters → Repeat tags → Data tags → Variables
+- Processing order: Elements/Parameters → Repeat tags → Data tags → Assets → Variables
 - Private files use `_` prefix (blocked from HTTP)
 - Override methods in `WebApp` for customization
-- Templates processed on each request
+- Pages processed on each request (or once, with the route cache); assets processed once per version
 
 **Operational Notes:**
 - Understand hierarchy: Lib → HTTPServer → WebServer → WebApp
-- Know five tag types and processing order
+- Know six tag types and processing order
 - Use DATA.json for site-wide config/content (auto-injected as variables)
 - Nested DATA.json objects flatten: `contact.email` → `@@VAR_contact_email`
 - Use `@@DATA_` for direct JSON file lookups when component/page content needs non-flattened structures

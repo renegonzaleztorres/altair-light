@@ -6,6 +6,7 @@
  * returns one immutable settings object for the process.
  */
 
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +45,16 @@ const envString = (env, name, fallback, { allowEmpty = false } = {}) => {
     throw new Error(`${name} must be ${allowEmpty ? 'a string' : 'a non-empty string'}`);
   }
   return resolved;
+};
+
+// packageVersion : the project version, from package.json (`pnpm version patch|minor|major`)
+const packageVersion = (appRootPath) => {
+  try {
+    const { version } = JSON.parse(readFileSync(path.join(appRootPath, 'package.json'), 'utf8'));
+    return typeof version === 'string' ? version : '';
+  } catch {
+    return '';
+  }
 };
 
 const cookieNamePattern = /^[!#$%&'+\-.^_`|~0-9A-Za-z]+$/;
@@ -99,6 +110,7 @@ const createSettings = ({ applicationConfig = {}, env = process.env, appRootPath
     ...applicationConfig,
     nodeEnv,
     appName: envString(env, 'APP_NAME', applicationConfig.appName ?? 'altair-light'),
+    appVersion: packageVersion(appRootPath),
     host: envString(env, 'HOST', '127.0.0.1'),
     port: envInteger(env, 'PORT', 3000, 1, 65535),
     activeSpace: envString(env, 'ACTIVE_SPACE', applicationConfig.activeSpace ?? 'spaces/kinetic'),

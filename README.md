@@ -146,12 +146,8 @@ and permission notice with the code you started from:
    Create a `.env` file in the project root (see [Configuration](#configuration) section below for details)
 
 3. **Verify configuration**:
-   Ensure `/config/default.json` exists with at minimum:
-   ```json
-   {
-     "version": "1.0.0"
-   }
-   ```
+   Ensure `/config/default.json` exists; it may be empty (`{}`). The project
+   version is the `version` in `package.json`.
 
 ## Quick Start
 
@@ -267,14 +263,23 @@ WEBSOCKET_ALLOWED_ORIGINS=""
 
 ### Config File
 
-`config/default.json` contains application settings that are safe to commit. At
-minimum, it can contain:
+`config/default.json` contains application settings that are safe to commit. It
+may be empty (`{}`); this project's turns on the Tailwind extension:
 
 ```json
 {
-  "version": "1.0.0"
+  "extensions": {
+    "tailwind": {}
+  }
 }
 ```
+
+The project version is the `version` in `package.json`. Bump it with
+`pnpm version patch|minor|major` when the application code changes; pages can
+show it with `@@VAR_VERSION`, and the startup line shows it:
+`<PROJECT_NAME> 1.4.2 (Altair 4.5.0) production server listening on …`.
+Changes to the space need no version bump: they are picked up without a
+restart, and each changed stylesheet or script gets a new hashed name.
 
 Environment-specific files (`development.json`, `production.json`,
 `staging.json`) override or extend the defaults selected by `NODE_ENV`. The
@@ -318,6 +323,31 @@ To use a different CSS approach, delete the `tailwind` block from
 Tailwind's version is pinned exactly. To upgrade, change `tailwindcss` and
 `@tailwindcss/cli` together, run `pnpm css:build`, and commit the lockfile and
 regenerated stylesheet with them; the extension README has the steps.
+
+### Stylesheets and Scripts
+
+Link your stylesheets and scripts with `@@ASSET_`:
+
+```html
+<link href="@@ASSET_css/styles.css" rel="stylesheet">
+<script src="@@ASSET_js/scripts.js"></script>
+```
+
+Pages then link `/css/styles.3f9a1c0b7e42.css`, a name with a hash of the
+processed file, so browsers and CDNs can keep it for a year and a deploy that
+changes it gets a new URL. Altair processes each file once per version, with
+no build step, and notices changed files without a restart. It works the same
+for custom CSS, Bootstrap or anything else in `css/` and `js/`, and inside
+stylesheets and scripts (`import ... from '@@ASSET_js/lib.js'`). Files in
+`public/` are served as they are; put a version in their names
+(`vendor/bootstrap-5.3.3.min.css`). The Tailwind stylesheet is linked and
+hashed by its extension. See `altair/README.md`, "Hashed Assets".
+
+Check the assets before a deploy, with the environment you deploy:
+
+```sh
+NODE_ENV=production pnpm assets:check
+```
 
 ### HTML Route Cache
 
@@ -481,8 +511,9 @@ test('the health route answers', async () => {
 **When to run them.** Tests run before a deploy, never on the production
 server:
 
-1. Before every code deploy, run `pnpm test` (in CI or locally) against the
-   exact code and content being shipped, and stop the deploy if it fails.
+1. Before every code deploy, run `pnpm test` and
+   `NODE_ENV=production pnpm assets:check` (in CI or locally) against the exact
+   code and content being shipped, and stop the deploy if either fails.
 2. Content-only deploys (pages, includes, DATA.json synced without a code
    release) are where broken includes and `UNDEFINED` come from, so run at
    least `pnpm test:app` before syncing.
