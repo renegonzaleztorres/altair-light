@@ -1,7 +1,8 @@
 @@ELEM_globals/_header.html
 
   <!-- The body:has variants give this page alone a night-sky background, without changing the shared layout. -->
-  <div class="[body:has(&)]:bg-black [body:has(&)]:text-zinc-100 [body:has(&)>:is(header,footer)]:px-6 [body:has(&)>:is(header,footer)]:py-5 [body:has(&)>:is(header,footer)]:text-xs [body:has(&)>:is(header,footer)]:tracking-widest [body:has(&)>:is(header,footer)]:text-zinc-500">
+  <!-- From lg up, main becomes a flex column and my-auto centres the banner between header and footer; content taller than the window stays at the top. -->
+  <div class="lg:[body:has(&)>main]:flex lg:[body:has(&)>main]:flex-col lg:my-auto [body:has(&)]:bg-black [body:has(&)]:text-zinc-100 [body:has(&)>:is(header,footer)]:px-6 [body:has(&)>:is(header,footer)]:py-5 [body:has(&)>:is(header,footer)]:text-xs [body:has(&)>:is(header,footer)]:tracking-widest [body:has(&)>:is(header,footer)]:text-zinc-500">
     @@ELEM_components/altair-banner/_altair-banner.html
   </div>
 
