@@ -165,6 +165,19 @@ test('ignored route-cache cookies are validated, normalized, and immutable', () 
   }
 });
 
+test('the shutdown time limit defaults to 10 seconds and is bounded', () => {
+  const settingsFor = (env, applicationConfig = {}) => createSettings({
+    applicationConfig,
+    env: { NODE_ENV: 'development', ...env }
+  });
+  assert.equal(settingsFor({}).shutdownTimeoutMs, 10000);
+  assert.equal(settingsFor({ SHUTDOWN_TIMEOUT_MS: '15000' }).shutdownTimeoutMs, 15000);
+  assert.equal(settingsFor({}, { shutdownTimeoutMs: 5000 }).shutdownTimeoutMs, 5000);
+  for (const value of ['999', '600001', '2.5', 'soon']) {
+    assert.throws(() => settingsFor({ SHUTDOWN_TIMEOUT_MS: value }), /SHUTDOWN_TIMEOUT_MS must be an integer/);
+  }
+});
+
 test('the project version comes from package.json', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'altair-version-'));
   try {

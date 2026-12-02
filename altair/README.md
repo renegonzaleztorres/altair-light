@@ -79,6 +79,7 @@ WEBSOCKET_PATH="/ws"
 WEBSOCKET_HEARTBEAT_MS=30000
 WEBSOCKET_SESSION_TTL_SECS=3600
 WEBSOCKET_ALLOWED_ORIGINS=""
+SHUTDOWN_TIMEOUT_MS=10000
 ```
 
 - NODE_ENV — Selects the environment-specific config file (default `development`).
@@ -116,6 +117,7 @@ WEBSOCKET_ALLOWED_ORIGINS=""
 - WEBSOCKET_HEARTBEAT_MS — Ping interval in ms for dead connection detection (default: `30000`).
 - WEBSOCKET_SESSION_TTL_SECS — TTL in seconds for disconnected sessions (default: `3600`).
 - WEBSOCKET_ALLOWED_ORIGINS — Origin policy: `""` reject all (default), `"*"` allow all, `"same-origin"`, or comma-separated whitelist.
+- SHUTDOWN_TIMEOUT_MS — How long shutdown waits for requests in progress before closing their connections (default `10000`; valid 1000–600000). See "Health Checks".
 
 #### Media configuration reference
 
@@ -225,6 +227,38 @@ Run `pnpm assets:check` before a deploy, with the environment you deploy
 renders every public page, and exits with status 1 on processing errors,
 template errors in assets, and `@@ASSET_` links to missing files, invalid paths
 or loops; `--json` prints one structured result.
+
+### Health Checks
+
+Two paths are reserved for process managers, load balancers and deploy scripts.
+They are registered before CORS, extension middleware, public files and pages,
+so no page, file, extension or application route can take them over. Both
+answer `GET` and `HEAD`, send `Cache-Control: no-store`, and name the state
+alone: no version, uptime or file paths.
+
+| Path | Answers | Response |
+| --- | --- | --- |
+| `/livez` | Is the process running and able to respond? It checks nothing else. | `200 {"status":"ok"}`; a hung or crashed process gives no answer, which is the signal to restart it |
+| `/readyz` | Should this instance receive traffic now? Only cheap checks inside the process. | `200 {"status":"ready"}`, or `503` with one of the states below |
+
+`/readyz` states:
+
+- `starting`: `start()` has not finished. `prepare()` alone, as tests use it, stays here.
+- `failed`: the server is listening but `DATA.json` has never loaded (invalid JSON or unreadable). The site still serves pages, without that data. A later successful reload (`ENABLE_DATA_WATCH`, the space watcher, `SIGHUP` or `reloadActiveSpace()`) makes it `ready`. A missing `DATA.json` is not a failure.
+- `ready`: listening, with DATA loaded. A bad `DATA.json` saved after that keeps the last good data, is logged as `Data-Error`, and leaves the instance `ready`: one bad save does not take the site down.
+- `draining`: shutdown has begun (`SIGTERM`, `SIGINT` or `shutdown()`).
+
+On shutdown the listener stops taking new connections, idle keep-alive
+connections close, and requests in progress finish; their responses carry
+`Connection: close`. Connections still open after `SHUTDOWN_TIMEOUT_MS`
+(default `10000`) are closed so the process exits. Under systemd, set
+`TimeoutStopSec` a little above it, for example `TimeoutStopSec=15`.
+
+With a single process behind open-source nginx, nothing polls `/readyz` (active
+health checks are an nginx Plus feature); a deploy script uses it to wait for a
+new release, and draining shortens, but cannot remove, the gap of a restart.
+To restrict the paths to the server itself, add an nginx `location` with
+`allow 127.0.0.1; deny all;`.
 
 ### HTTP Errors and Redirects
 

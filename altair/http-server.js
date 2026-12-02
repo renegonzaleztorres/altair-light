@@ -30,6 +30,9 @@ const hiddenStaticPath = (requestPath) => requestPath.split('/').some((segment, 
   return decoded.startsWith('.') && !(index === 1 && decoded === '.well-known');
 });
 
+// HEALTH_PATHS : reserved before every other route, so no page, public file or extension can take them over
+const HEALTH_PATHS = ['/livez', '/readyz'];
+
 class HTTPServer extends Lib {
 
   // extensions : applications list theirs with `static extensions = [...]` (see extensions.js)
@@ -89,6 +92,11 @@ class HTTPServer extends Lib {
     this.shuttingDown = false;
     this.shutdownPromise = null;
     this.signalHandlers = null;
+
+    // Readiness (see readiness()): listening once start() has finished; dataLoaded once DATA has been applied
+    this.listening = false;
+    this.dataLoaded = false;
+    this.shutdownTimer = null;
 
     if (this.settings) this.initializeRuntimeSettings();
 
@@ -182,6 +190,7 @@ class HTTPServer extends Lib {
       const changed = !isDeepStrictEqual(this.dataCache, newCache);
       // Atomic swap: only update if all parsing succeeded
       this.dataCache = newCache;
+      this.dataLoaded = true;
       return { applied: true, state: changed ? 'loaded' : 'unchanged', changed };
 
     } catch (err) {
@@ -193,6 +202,7 @@ class HTTPServer extends Lib {
         );
         const changed = !isDeepStrictEqual(this.dataCache, {});
         this.dataCache = {};
+        this.dataLoaded = true;
         return { applied: true, state: 'missing', changed };
       } else if (err instanceof SyntaxError) {
         // Invalid JSON - keep existing cache (atomic: no partial updates)
@@ -462,6 +472,14 @@ class HTTPServer extends Lib {
       this.routeCacheAdmissionSuspended = true;
     }
 
+    // Once shutdown begins, responses ask the client to close the connection, so keep-alive
+    // connections do not hold the process open after their last request finishes
+    this.app.use('*', async (context, next) => {
+      await next();
+      if (this.shuttingDown) context.header('Connection', 'close');
+    });
+    // Health routes next: they answer before CORS, extension middleware, public files and pages
+    this.app.on('GET', HEALTH_PATHS, (context) => this.healthResponse(context));
     this.app.use('*', cors());
     this.extensionRunner.mountMiddleware(this.app);
     const staticFiles = serveStatic({ root: this.publicPath });
@@ -526,6 +544,10 @@ class HTTPServer extends Lib {
       process.on('SIGINT', this.signalHandlers.shutdown);
       process.on('SIGHUP', this.signalHandlers.reload);
 
+      this.listening = true;
+      if (!this.dataLoaded) {
+        this.readout(`Not ready: ${this.dataFilePath} could not be loaded; /readyz answers 503 "failed" until it loads`, 'Health');
+      }
       return this;
     } catch (error) {
       await this.shutdown();
@@ -569,11 +591,21 @@ class HTTPServer extends Lib {
       }
 
       const finish = () => {
+        clearTimeout(this.shutdownTimer);
+        this.shutdownTimer = null;
         this.readout('HTTP server closed', 'Shutdown');
         resolve();
         if (exitProcess) process.exit(0);
       };
       if (this.server) {
+        // close() stops new connections, drops idle keep-alive ones and lets requests in progress
+        // finish; any still open after SHUTDOWN_TIMEOUT_MS are closed so the process can exit
+        const timeoutMs = this.settings?.shutdownTimeoutMs ?? 10000;
+        this.shutdownTimer = setTimeout(() => {
+          this.readout(`Closing connections still open after ${timeoutMs} ms`, 'Shutdown');
+          this.server.closeAllConnections?.();
+        }, timeoutMs);
+        this.shutdownTimer.unref();
         try {
           this.server.close(finish);
         } catch {
@@ -584,6 +616,28 @@ class HTTPServer extends Lib {
     return this.shutdownPromise;
 
   } // shutdown
+
+  // readiness : the state /readyz reports. "draining" once shutdown begins, "starting" until start()
+  // has finished, "failed" while DATA has never loaded (a later successful reload makes it ready),
+  // otherwise "ready". A failed reload after that keeps the last good data and stays ready.
+  readiness() {
+
+    if (this.shuttingDown) return 'draining';
+    if (!this.listening) return 'starting';
+    if (!this.dataLoaded) return 'failed';
+    return 'ready';
+
+  } // readiness
+
+  // healthResponse : /livez answers while the process can respond; /readyz answers 200 only when ready.
+  // The body names the state alone: no version, uptime or paths. HEAD gets the same status without a body.
+  healthResponse(context) {
+
+    const status = context.req.path === '/livez' ? 'ok' : this.readiness();
+    const statusCode = status === 'ok' || status === 'ready' ? 200 : 503;
+    return context.json({ status }, statusCode, { 'Cache-Control': 'no-store' });
+
+  } // healthResponse
 
   // routes : definitions (override as needed)
   routes() {

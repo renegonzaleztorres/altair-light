@@ -209,6 +209,7 @@ WEBSOCKET_PATH="/ws"
 WEBSOCKET_HEARTBEAT_MS=30000
 WEBSOCKET_SESSION_TTL_SECS=3600
 WEBSOCKET_ALLOWED_ORIGINS=""
+SHUTDOWN_TIMEOUT_MS=10000
 ```
 
 **Variable Descriptions:**
@@ -241,6 +242,7 @@ WEBSOCKET_ALLOWED_ORIGINS=""
 - `WEBSOCKET_HEARTBEAT_MS` — Ping interval in ms for dead connection detection (default: `30000`)
 - `WEBSOCKET_SESSION_TTL_SECS` — TTL in seconds for disconnected sessions (default: `3600`)
 - `WEBSOCKET_ALLOWED_ORIGINS` — Origin policy: `""` reject all (default), `"*"` allow all, `"same-origin"`, or comma-separated whitelist
+- `SHUTDOWN_TIMEOUT_MS` — How long shutdown waits for requests in progress before closing their connections (default: `10000`); under systemd set `TimeoutStopSec` a little above it
 
 #### Media configuration reference
 
@@ -508,17 +510,32 @@ test('the health route answers', async () => {
 });
 ```
 
-**When to run them.** Tests run before a deploy, never on the production
-server:
+**When to run them.** Tests run before a deploy, never in the live release:
+not in the directory the running site is served from, and not against the
+running process. The tests start no server and need no local environment
+beyond Node.js 24 and `pnpm install`; they run inside one Node process in
+seconds. So they can run in any of these places:
+
+- **CI** (recommended): on every push, so a deploy only takes a commit that
+  passed. No local machine is needed.
+- **A local machine**, from a clean checkout of the commit being shipped.
+- **The production host, in a separate release directory**, such as
+  `releases/<commit>`: install all dependencies, run the checks, run
+  `pnpm prune --prod`, start the release, wait for `/readyz`, then switch the
+  current-release symlink. This costs some CPU on the host while the checks
+  run.
 
 1. Before every code deploy, run `pnpm test` and
-   `NODE_ENV=production pnpm assets:check` (in CI or locally) against the exact
-   code and content being shipped, and stop the deploy if either fails.
+   `NODE_ENV=production pnpm assets:check` in one of those places, against the
+   exact code and content being shipped, and stop the deploy if either fails.
 2. Content-only deploys (pages, includes, DATA.json synced without a code
    release) are where broken includes and `UNDEFINED` come from, so run at
    least `pnpm test:app` before syncing.
-3. After deploying, check production over HTTP instead (for example, request
-   `/` and expect `200`), and roll back if it fails.
+3. After deploying, check production over HTTP instead: wait for `/readyz` to
+   answer `200`, request `/` and a few key pages, and roll back if any fail.
+   `/readyz` answers `503 {"status":"failed"}` when `DATA.json` could not be
+   loaded, so a deploy script can stop at once instead of waiting out its time
+   limit. See "Health Checks" in [the Altair module documentation](./altair/README.md#health-checks).
 
 ## Documentation
 

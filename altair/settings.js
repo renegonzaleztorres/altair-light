@@ -140,6 +140,7 @@ const createSettings = ({ applicationConfig = {}, env = process.env, appRootPath
     webSocketHeartbeatMs: envInteger(env, 'WEBSOCKET_HEARTBEAT_MS', applicationConfig.webSocketHeartbeatMs ?? 30000, 1000, 3600000),
     webSocketSessionTtlSecs: envInteger(env, 'WEBSOCKET_SESSION_TTL_SECS', applicationConfig.webSocketSessionTtlSecs ?? 3600, 1, 31536000),
     webSocketAllowedOrigins: envString(env, 'WEBSOCKET_ALLOWED_ORIGINS', applicationConfig.webSocketAllowedOrigins ?? '', { allowEmpty: true }),
+    shutdownTimeoutMs: envInteger(env, 'SHUTDOWN_TIMEOUT_MS', applicationConfig.shutdownTimeoutMs ?? 10000, 1000, 600000),
     appRootPath
   };
 

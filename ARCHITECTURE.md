@@ -2,9 +2,9 @@
 
 | Metadata | Value |
 | --- | --- |
-| Bundled Altair module | 4.5.1 |
+| Bundled Altair module | 4.6.0 |
 | Document owner | This application repository |
-| Last reviewed | 2026-11-29 |
+| Last reviewed | 2026-12-01 |
 | Framework architecture | [`altair/ARCHITECTURE.md`](altair/ARCHITECTURE.md) |
 
 ## Purpose and Scope
@@ -346,7 +346,10 @@ Create a new release and process when any of these change:
 
 The new process starts with empty process-local caches. Production activation
 should switch traffic or a current-release symlink only after startup and
-readiness checks succeed.
+readiness checks succeed: `/readyz` answers `200 {"status":"ready"}`, or
+`503` with `starting`, `failed` (DATA could not be loaded) or `draining`.
+`SIGTERM` lets requests in progress finish for up to `SHUTDOWN_TIMEOUT_MS`
+(default 10 seconds); keep systemd's `TimeoutStopSec` above it.
 
 ### Mutable Kinetic Release
 

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-01
+
+### Added
+- Health routes for process managers, load balancers and deploy scripts. `/livez` answers `200 {"status":"ok"}` whenever the process can respond. `/readyz` answers `200 {"status":"ready"}` once `start()` has finished with DATA loaded, and `503` with `starting` before that, `failed` when the server is listening but `DATA.json` has never loaded (invalid or unreadable; a missing file is not a failure), or `draining` once shutdown begins. A successful reload turns `failed` into `ready`; a bad reload after startup keeps the last good data and stays `ready`
+- Both paths are registered before CORS, extension middleware, public files and pages, so nothing in the active space or an extension can take them over. They answer `GET` and `HEAD` with `Cache-Control: no-store` and name the state alone, without versions, uptime or paths
+- `SHUTDOWN_TIMEOUT_MS` (default `10000`, valid 1000–600000) bounds shutdown: requests in progress finish, and connections still open after the limit are closed so the process exits before a service manager's stop timeout
+- `readiness()` and `healthResponse()` on `HTTPServer`
+
+### Changed
+- Once shutdown begins, every response carries `Connection: close`, so a keep-alive connection no longer holds the process open after its last request finishes
+- A server that starts with invalid DATA logs a `Health` line saying `/readyz` answers `failed` until DATA loads
+
 ## [4.5.1] - 2026-11-29
 
 ### Security

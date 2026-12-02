@@ -2,7 +2,7 @@
 
 | Metadata | Value |
 | --- | --- |
-| Altair version | 4.5.1 |
+| Altair version | 4.6.0 |
 | Document owner | `altair/` module |
 | Purpose | Canonical framework architecture and LLM agent reference |
 | Application architecture | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
@@ -157,6 +157,7 @@ Lib → HTTPServer → WebServer → WebApp
 - `loadDataFile()` - Atomically loads DATA.json and returns a structured applied/changed result
 - `reloadActiveSpace()` - Reloads DATA, refreshes watcher state, and invalidates routes
 - `getDataCache()` - Returns dataCache object
+- `readiness()` / `healthResponse()` - The `/readyz` state (`starting`, `failed`, `ready`, `draining`) and the `/livez` and `/readyz` answers (see "Health and Shutdown")
 - `redirects()`, `notFound()`, `clientError()`, `serverError()`, `createErrorResponse()`
 - `initializeMediaConfiguration()`, `mediaFallback()`
 - `onSettingsReady()` - Optional one-time application hook after immutable settings and framework services exist, before DATA and listener startup
@@ -315,6 +316,32 @@ otherwise `ENABLE_DATA_WATCH=true` uses the specialized path-polling watcher.
 `reloadActiveSpace()` or Unix `SIGHUP` is the deployment backstop. Shutdown
 closes all watchers, timers, in-flight cache state, WebSockets, and HTTP state.
 There is no user-facing cache inspection or cache-only clear command.
+
+## Health and Shutdown
+
+`/livez` and `/readyz` are registered in `prepare()` before every other
+handler, so pages, public files, extensions and application routes cannot
+take them over. `/livez` answers `200 {"status":"ok"}` whenever the process
+can respond. `/readyz` reports `readiness()`:
+
+| State | Status | When |
+| --- | --- | --- |
+| `starting` | `503` | `start()` has not finished (`prepare()` alone stays here) |
+| `failed` | `503` | Listening, but `loadDataFile()` has never applied DATA; a missing file counts as applied |
+| `ready` | `200` | Listening with DATA applied; a later failed reload keeps the last good data and stays ready |
+| `draining` | `503` | `shuttingDown` is set |
+
+Both answers carry `Cache-Control: no-store` and the state alone; `HEAD`
+gets the same status without a body. The checks never reach outside the
+process, so an S3 or CDN outage does not take an instance out of rotation.
+
+`shutdown()` sets `shuttingDown` first, so `/readyz` reports `draining`
+while extensions shut down and the listener is still open, and every
+response from then on carries `Connection: close`. `server.close()` stops new
+connections, drops idle keep-alive ones and lets requests in progress
+finish; after `SHUTDOWN_TIMEOUT_MS` (default 10000, valid 1000–600000)
+`closeAllConnections()` ends the rest so the process exits before a service
+manager's stop timeout. Extension `shutdown` hooks are not bounded by it.
 
 ## Hashed Assets
 
@@ -923,14 +950,14 @@ start() → prepare()
   setupExtensions()        awaited in list order; routes and middleware collected
   initialize()             the app's onSettingsReady() runs after every extension's setup
   DATA loaded
-  cors → extension middleware → static files → media fallback
+  Connection: close while shutting down → /livez, /readyz → cors → extension middleware → static files → media fallback
   extension routes → routes(): "/" → additionalRoutes() → CSS/JS → page catch-all
-→ watchers → listening
+→ watchers → listening → ready
 (any failure: shutdown(), including the extensions already set up, then start() rejects)
 
 page request: middleware → render → transformHTML (list order) → applyGlobalReplacements → route cache
 content change: DATA reload → route cache cleared → contentChanged
-shutdown(): extension shutdown (reverse order) → watchers → listener
+shutdown(): draining → extension shutdown (reverse order) → watchers → listener (bounded by SHUTDOWN_TIMEOUT_MS)
 ```
 
 `prepare()` is everything `start()` does before watching and listening.
@@ -1170,7 +1197,7 @@ Store the resume token like a session cookie: `sessionStorage` scopes it to the 
 - **Message size limit** — 64KB max payload
 - **Queue size limit** — 100 queued messages per session (FIFO eviction)
 - **Session TTL** — expired disconnected sessions auto-cleaned (default 1 hour)
-- **Graceful shutdown** — WebSocket server closed on SIGTERM/SIGINT
+- **Graceful shutdown** — WebSocket server closed on SIGTERM/SIGINT; HTTP requests in progress get up to `SHUTDOWN_TIMEOUT_MS` to finish
 
 ### Protocol Messages
 
