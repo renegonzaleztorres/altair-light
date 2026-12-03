@@ -12,7 +12,7 @@ the cache rule) is "Extension API" in
 | --- | --- | --- |
 | [`google-analytics`](google-analytics/README.md) | `googleAnalytics` | Adds the Google tag (gtag.js) to rendered pages |
 | [`sitemap`](sitemap/README.md) | `sitemap` | Serves `/sitemap.xml` of the public pages, and optionally `/robots.txt` |
-| [`seo`](seo/README.md) | `seo` | Sets the canonical link, description and Open Graph tags on rendered pages |
+| [`seo`](seo/README.md) | `seo` | Sets the canonical link, description, robots, Open Graph and article tags, and JSON-LD structured data on rendered pages |
 | [`redirects`](redirects/README.md) | `redirects` | Redirects old URLs and moved sections to their new location |
 | [`forms`](forms/README.md) | `forms` | Validates form submissions against fields in config and emails them (Amazon SES), with optional Turnstile and a confirmation to the sender |
 | [`tailwind`](tailwind/README.md) | `tailwind` | Links a generated Tailwind CSS stylesheet on rendered pages; on by default, delete its config block to turn it off |

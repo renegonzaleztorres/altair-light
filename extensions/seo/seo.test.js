@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { createExtensionTestServer } from '../../altair/test/helpers.js';
-import { resolveSeo, seo, setHeadTags } from './seo.js';
+import { jsonLdScript, resolveSeo, seo, setHeadTags } from './seo.js';
 
 // The starter template's head: an empty canonical link and a fixed description
 const STARTER = `<!doctype html><html><head>
@@ -125,6 +125,90 @@ test('existing tags are matched in any attribute order and quoting', () => {
   const input = "<html><head><meta content='Old' property=og:title><link href=x rel='canonical'><META PROPERTY=\"og:title\" CONTENT=\"Dup\"></head></html>";
   assert.equal(setHeadTags(input, tags), '<html><head><meta property="og:title" content="New"><link rel="canonical" href="https://example.com/"></head></html>');
   assert.equal(setHeadTags('<p>no head</p>', tags), '<p>no head</p>');
+});
+
+test('a robots meta tag comes from the page, else from config', async () => {
+  const data = { seo: { '/about': { robots: 'noindex, follow' } } };
+  await withServer({ config: { baseUrl: 'https://example.com', robots: 'max-image-preview:large' }, data }, async ({ request }) => {
+    assert.match(await html(request, '/about'), /<meta name="robots" content="noindex, follow">/);
+    const home = await html(request, '/');
+    assert.equal(count(home, 'name="robots"'), 1);
+    assert.match(home, /<meta name="robots" content="max-image-preview:large">/);
+  });
+  await withServer({ config: { baseUrl: 'https://example.com' } }, async ({ request }) => {
+    assert.doesNotMatch(await html(request, '/'), /name="robots"/);
+  });
+});
+
+test('image alt text and size come from the same place as the image', async () => {
+  const data = {
+    seo: {
+      '/about': { image: '/media/team.jpg', imageAlt: 'The team', imageWidth: 1200, imageHeight: '630' },
+      '/': { imageAlt: 'Ignored: this page has no image of its own' }
+    }
+  };
+  const config = { baseUrl: 'https://example.com', image: '/media/share.jpg', imageAlt: 'Site logo', imageWidth: 1200, imageHeight: 600 };
+  await withServer({ config, data }, async ({ request }) => {
+    const about = await html(request, '/about');
+    assert.match(about, /<meta property="og:image" content="https:\/\/example.com\/media\/team.jpg">\n<meta property="og:image:alt" content="The team">\n<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">/);
+
+    const home = await html(request, '/');
+    assert.match(home, /<meta property="og:image:alt" content="Site logo">/);
+    assert.match(home, /<meta property="og:image:height" content="600">/);
+  });
+
+  const pageOnly = { seo: { '/about': { image: '/media/team.jpg', imageWidth: -5 } } };
+  await withServer({ config: { baseUrl: 'https://example.com', image: '/media/share.jpg', imageAlt: 'Site logo' }, data: pageOnly }, async ({ request }) => {
+    const about = await html(request, '/about');
+    assert.doesNotMatch(about, /og:image:alt|og:image:width/, 'the config alt text describes a different image');
+  });
+});
+
+test('article dates are written as given when they start with an ISO 8601 date', async () => {
+  const data = { seo: { '/about': { published: '2026-11-30', modified: '2026-12-02T09:30:00Z' }, '/': { published: 'last week' } } };
+  await withServer({ config: { baseUrl: 'https://example.com' }, data }, async ({ request }) => {
+    const about = await html(request, '/about');
+    assert.match(about, /<meta property="article:published_time" content="2026-11-30">/);
+    assert.match(about, /<meta property="article:modified_time" content="2026-12-02T09:30:00Z">/);
+    assert.doesNotMatch(await html(request, '/'), /article:/);
+  });
+});
+
+test('JSON-LD from config and the page goes into one script, with a schema.org context', async () => {
+  const organization = { '@type': 'Organization', name: 'Example', url: 'https://example.com' };
+  const data = { seo: { '/about': { jsonLd: { '@type': 'AboutPage', name: 'About </script><script>alert(1)</script>' } } } };
+  await withServer({ config: { baseUrl: 'https://example.com', jsonLd: organization }, data }, async ({ request }) => {
+    const home = await html(request, '/');
+    assert.equal(count(home, 'application/ld+json'), 1);
+    assert.match(home, /<script type="application\/ld\+json" id="seo-json-ld">\{"@context":"https:\/\/schema.org","@type":"Organization","name":"Example","url":"https:\/\/example.com"\}<\/script>\n<\/head>/);
+
+    const about = await html(request, '/about');
+    const script = about.match(/<script type="application\/ld\+json" id="seo-json-ld">([\s\S]*?)<\/script>/);
+    assert.ok(script);
+    assert.equal(count(about, '</script>'), 1, 'a value cannot end the script');
+    assert.deepEqual(JSON.parse(script[1]).map((item) => item['@type']), ['Organization', 'AboutPage']);
+    assert.equal(JSON.parse(script[1])[1].name, 'About </script><script>alert(1)</script>');
+  });
+});
+
+test('the JSON-LD script replaces one marked with its id, and leaves other scripts alone', () => {
+  const tags = new Map([['json-ld', jsonLdScript([{ '@type': 'WebSite', name: 'New' }])]]);
+  const input = '<html><head><script type="application/ld+json" id="seo-json-ld">{"old":true}</script><script>const s = \'<meta name="robots" content="x">\';</script><script type="application/ld+json">{"hand":"written"}</script></head></html>';
+  const output = setHeadTags(input, tags);
+  assert.equal(count(output, 'id="seo-json-ld"'), 1);
+  assert.doesNotMatch(output, /"old":true/);
+  assert.match(output, /"name":"New"/);
+  assert.match(output, /const s = '<meta name="robots" content="x">';/);
+  assert.match(output, /\{"hand":"written"\}/);
+});
+
+test('new settings are validated at startup', () => {
+  assert.throws(() => resolveSeo({ baseUrl: 'https://example.com', robots: '' }), /extensions.seo.robots/);
+  assert.throws(() => resolveSeo({ baseUrl: 'https://example.com', image: '/a.jpg', imageWidth: 0 }), /extensions.seo.imageWidth must be a positive whole number/);
+  assert.throws(() => resolveSeo({ baseUrl: 'https://example.com', imageAlt: 'Logo' }), /extensions.seo.imageAlt describes extensions.seo.image/);
+  for (const jsonLd of ['Organization', [], [{ '@type': 'Organization' }, 'x'], null]) {
+    assert.throws(() => resolveSeo({ baseUrl: 'https://example.com', jsonLd }), /extensions.seo.jsonLd/);
+  }
 });
 
 test('invalid settings stop startup with the setting named', () => {

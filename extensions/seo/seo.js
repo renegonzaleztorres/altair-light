@@ -2,18 +2,56 @@
 /**
  * SEO extension
  *
- * Sets the canonical link, description and Open Graph tags in the <head> of
- * rendered pages. Active only when the application lists it and
- * settings.extensions.seo holds a baseUrl. Per-page values come from the "seo"
- * object in DATA.json, keyed by route path; config supplies site-wide
- * fallbacks. A tag whose value is missing is left as the template wrote it.
- * Existing tags are replaced, never duplicated. Error pages are left alone.
+ * Sets the canonical link, description, robots, Open Graph and article tags
+ * and one JSON-LD script in the <head> of rendered pages. Active only when the
+ * application lists it and settings.extensions.seo holds a baseUrl. Per-page
+ * values come from the "seo" object in DATA.json, keyed by route path; config
+ * supplies site-wide fallbacks. A tag whose value is missing is left as the
+ * template wrote it. Existing tags are replaced, never duplicated. Error pages
+ * are left alone.
  */
 
 import { defineExtension } from '../../altair/extensions.js';
 import { optionalString, resolveBaseUrl } from '../_shared/config.js';
 
 const TWITTER_CARDS = new Set(['summary', 'summary_large_image']);
+const JSON_LD_ID = 'seo-json-ld';
+
+/**
+ * isPlainObject : a JSON object, not an array or null
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * dimension : a positive whole number of pixels (a number or a string of digits) as text, else undefined
+ * @param {unknown} value
+ */
+const dimension = (value) => {
+  if (typeof value === 'number' && Number.isInteger(value) && value > 0) return String(value);
+  if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) return value;
+  return undefined;
+};
+
+/**
+ * jsonLdItems : the JSON-LD objects in a value (one object or an array of them); anything else gives none
+ * @param {unknown} value
+ * @returns {Record<string, unknown>[]}
+ */
+const jsonLdItems = (value) => (Array.isArray(value) ? value : [value]).filter(isPlainObject);
+
+/**
+ * jsonLdScript : one script holding the items, each with a schema.org @context unless it names its own;
+ * <, >, & and the two JavaScript line separators are escaped so no value can end the script
+ * @param {Record<string, unknown>[]} items
+ */
+export const jsonLdScript = (items) => {
+  const withContext = items.map((item) => ({ '@context': 'https://schema.org', ...item }));
+  const json = JSON.stringify(withContext.length === 1 ? withContext[0] : withContext)
+    .replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return `<script type="application/ld+json" id="${JSON_LD_ID}">${json}</script>`;
+};
 
 /**
  * escapeAttribute : escape text for a double-quoted HTML attribute
@@ -36,6 +74,7 @@ const attribute = (tag, name) => {
  * @param {string} tag
  */
 const tagKey = (tag) => {
+  if (/^<script\b/i.test(tag)) return attribute(/** @type {string} */ (tag.match(/^<script\b[^>]*>/i)?.[0]), 'id') === JSON_LD_ID ? 'json-ld' : null;
   if (/^<link\b/i.test(tag)) return (attribute(tag, 'rel') ?? '').toLowerCase().split(/\s+/).includes('canonical') ? 'canonical' : null;
   const key = attribute(tag, 'property') ?? attribute(tag, 'name');
   return key ? key.toLowerCase() : null;
@@ -52,28 +91,55 @@ export const resolveSeo = (config) => {
   if (config.twitterCard !== undefined && !TWITTER_CARDS.has(config.twitterCard)) {
     throw new Error('extensions.seo.twitterCard must be "summary" or "summary_large_image"');
   }
+  for (const key of ['imageWidth', 'imageHeight']) {
+    if (config[key] !== undefined && dimension(config[key]) === undefined) {
+      throw new Error(`extensions.seo.${key} must be a positive whole number of pixels`);
+    }
+  }
+  for (const key of ['imageAlt', 'imageWidth', 'imageHeight']) {
+    if (config[key] !== undefined && config.image === undefined) {
+      throw new Error(`extensions.seo.${key} describes extensions.seo.image, which is not set`);
+    }
+  }
+  if (config.jsonLd !== undefined && (jsonLdItems(config.jsonLd).length === 0 || (Array.isArray(config.jsonLd) && jsonLdItems(config.jsonLd).length !== config.jsonLd.length))) {
+    throw new Error('extensions.seo.jsonLd must be a JSON-LD object or an array of them');
+  }
   return {
     baseUrl,
     siteName: optionalString(config.siteName, 'extensions.seo.siteName'),
     description: optionalString(config.description, 'extensions.seo.description'),
     image: optionalString(config.image, 'extensions.seo.image'),
+    imageAlt: optionalString(config.imageAlt, 'extensions.seo.imageAlt'),
+    imageWidth: dimension(config.imageWidth),
+    imageHeight: dimension(config.imageHeight),
     type: optionalString(config.type, 'extensions.seo.type'),
-    twitterCard: config.twitterCard
+    twitterCard: config.twitterCard,
+    robots: optionalString(config.robots, 'extensions.seo.robots'),
+    jsonLd: config.jsonLd === undefined ? [] : jsonLdItems(config.jsonLd)
   };
 
 } // resolveSeo
 
 /**
  * pageValues : the head tag values for one page; tags without a value are omitted
- * @param {{ baseUrl: string, siteName?: string, description?: string, image?: string, type?: string, twitterCard?: string }} options
+ * @param {{ baseUrl: string, siteName?: string, description?: string, image?: string, imageAlt?: string, imageWidth?: string, imageHeight?: string, type?: string, twitterCard?: string, robots?: string, jsonLd?: Record<string, unknown>[] }} options
  * @param {{ path: string, html: string, entry: unknown }} page
  * @returns {Map<string, string>} tag key → complete tag
  */
 export const pageValues = (options, { path, html, entry }) => {
 
-  const own = entry !== null && typeof entry === 'object' && !Array.isArray(entry) ? /** @type {Record<string, unknown>} */ (entry) : {};
+  const own = isPlainObject(entry) ? entry : {};
   const text = (/** @type {string} */ key) => (typeof own[key] === 'string' && own[key] !== '' ? /** @type {string} */ (own[key]) : undefined);
   const absolute = (/** @type {string | undefined} */ value) => (value === undefined ? undefined : new URL(value, options.baseUrl).href);
+  // Dates must start with an ISO 8601 date (2026-12-02 or 2026-12-02T09:30:00Z); they are written as given
+  const date = (/** @type {string} */ key) => {
+    const value = text(key);
+    return value !== undefined && /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value)) ? value : undefined;
+  };
+  // The image's alt text and size come from the same place as the image: the page or the config fallback
+  const image = text('image') !== undefined
+    ? { url: text('image'), alt: text('imageAlt'), width: dimension(own.imageWidth), height: dimension(own.imageHeight) }
+    : { url: options.image, alt: options.imageAlt, width: options.imageWidth, height: options.imageHeight };
 
   const titleMatch = html.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i);
   const pageTitle = titleMatch ? titleMatch[1].trim() : '';
@@ -81,11 +147,17 @@ export const pageValues = (options, { path, html, entry }) => {
   const description = text('description') ?? options.description;
   const values = /** @type {Array<[string, string | undefined]>} */ ([
     ['description', description],
+    ['robots', text('robots') ?? options.robots],
     ['og:title', text('title') ?? (pageTitle || undefined)],
     ['og:description', description],
     ['og:url', canonical],
-    ['og:image', absolute(text('image') ?? options.image)],
+    ['og:image', absolute(image.url)],
+    ['og:image:alt', image.url === undefined ? undefined : image.alt],
+    ['og:image:width', image.url === undefined ? undefined : image.width],
+    ['og:image:height', image.url === undefined ? undefined : image.height],
     ['og:type', text('type') ?? options.type],
+    ['article:published_time', date('published')],
+    ['article:modified_time', date('modified')],
     ['og:site_name', options.siteName],
     ['twitter:card', options.twitterCard]
   ]);
@@ -95,9 +167,11 @@ export const pageValues = (options, { path, html, entry }) => {
     if (value === undefined) continue;
     // og:title may come from the page's own <title>, which is already HTML text: decode nothing, escape quotes only
     const content = key === 'og:title' && text('title') === undefined ? value.replace(/"/g, '&quot;') : escapeAttribute(value);
-    const attributeName = key.startsWith('og:') ? 'property' : 'name';
+    const attributeName = /^(?:og|article):/.test(key) ? 'property' : 'name';
     tags.set(key, `<meta ${attributeName}="${key}" content="${content}">`);
   }
+  const jsonLd = [...(options.jsonLd ?? []), ...jsonLdItems(own.jsonLd)];
+  if (jsonLd.length > 0) tags.set('json-ld', jsonLdScript(jsonLd));
   return tags;
 
 } // pageValues
@@ -114,7 +188,8 @@ export const setHeadTags = (html, tags) => {
   if (headEnd === -1) return html;
   const headStart = Math.max(0, html.search(/<head\b[^>]*>/i));
   const placed = new Set();
-  const head = html.slice(headStart, headEnd).replace(/<(?:link|meta)\b[^>]*>/gi, (tag) => {
+  // Scripts are matched whole, so a tag inside one is never touched; only the extension's own JSON-LD script is replaced
+  const head = html.slice(headStart, headEnd).replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>|<(?:link|meta)\b[^>]*>/gi, (tag) => {
     const key = tagKey(tag);
     if (key === null || !tags.has(key)) return tag;
     if (placed.has(key)) return '';

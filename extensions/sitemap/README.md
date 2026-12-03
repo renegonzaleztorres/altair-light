@@ -101,6 +101,17 @@ Every `.html` file under `pages/` that Altair serves publicly:
 - Pages matching `exclude` are left out. `/thank-you` excludes exactly that
   page; `/admin/*` excludes `/admin` and everything under it. Case and
   trailing slashes are ignored.
+- Pages whose entry in the DATA.json `seo` object (the one the
+  [`seo`](../seo/README.md) extension reads) asks search engines not to list
+  them are left out, so the sitemap never contradicts the page:
+  - a `robots` value containing `noindex` or `none`;
+  - a `canonical` link to any other URL (another page, another site, or the
+    same path with a trailing slash).
+
+  This applies whether or not the `seo` extension is on, and takes effect on
+  the next request after the DATA.json change is picked up. A site-wide
+  `robots` value in the `seo` config does not empty the sitemap; to keep a
+  whole site out of search results, use `robots.disallowAll` here.
 - Routes that aren't page files (from `additionalRoutes()` or other
   extensions) aren't listed.
 
@@ -133,7 +144,7 @@ confirmation pages, and pages that redirect elsewhere.
 | Startup error about `exclude` | A pattern isn't `/exact` or `/prefix/*`. |
 | Warning: `public/robots.txt exists` | A static file of the same name is served first. Delete it to use the generated one, or remove `robots` from config. |
 | `/sitemap.xml` returns 404, no log line | `sitemap` isn't in `static extensions`. |
-| A page is missing | Its file or a folder above it starts with `_`, or it matches `exclude`. |
+| A page is missing | Its file or a folder above it starts with `_`, it matches `exclude`, or its DATA.json `seo` entry has a `noindex` robots value or a canonical link to another URL. |
 
 ## Tests
 

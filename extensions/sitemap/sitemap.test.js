@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { createExtensionTestServer } from '../../altair/test/helpers.js';
-import { createRobotsTxt, createSitemapXml, resolveSitemap, sitemap } from './sitemap.js';
+import { createRobotsTxt, createSitemapXml, excludedBySeo, resolveSitemap, sitemap } from './sitemap.js';
 
 const PAGE = '<!doctype html><html><head><title>Page</title></head><body>Content</body></html>';
 const PAGES = {
@@ -17,7 +17,7 @@ const PAGES = {
 };
 
 // withServer : run a test body against a prepared server and always clean up
-const withServer = async ({ config, pages = PAGES, files }, body) => {
+const withServer = async ({ config, pages = PAGES, files, data }, body) => {
   const warnings = [];
   const originalWarn = console.warn;
   console.warn = (...args) => warnings.push(args.join(' '));
@@ -27,7 +27,8 @@ const withServer = async ({ config, pages = PAGES, files }, body) => {
       extensions: [sitemap],
       config: config === undefined ? undefined : { sitemap: config },
       pages,
-      files
+      files,
+      data
     });
   } finally {
     console.warn = originalWarn;
@@ -123,4 +124,29 @@ test('warns when a static file of the same name would be served instead', async 
     assert.ok(warnings.some((line) => line.includes('public/robots.txt exists')), warnings.join('\n'));
     assert.equal(await (await request('/robots.txt')).text(), 'User-agent: *\n');
   });
+});
+
+test('pages marked noindex or with a canonical link elsewhere in DATA.json are left out', async () => {
+  const data = {
+    seo: {
+      '/about': { robots: 'NoIndex, follow' },
+      '/blog/post-1': { canonical: 'https://partner.example.org/post-1' },
+      '/admin/panel': { canonical: '/admin/panel', robots: 'max-image-preview:large' },
+      '/': { canonical: 'https://example.com' }
+    }
+  };
+  await withServer({ config: { baseUrl: 'https://example.com' }, data }, async ({ request }) => {
+    assert.deepEqual(locations(await (await request('/sitemap.xml')).text()), [
+      'https://example.com/',
+      'https://example.com/admin/panel'
+    ]);
+  });
+});
+
+test('excludedBySeo ignores missing or malformed entries', () => {
+  for (const entries of [undefined, null, [], 'seo', {}, { '/about': 'noindex' }, { '/about': { robots: 42 } }, { '/about': { canonical: '' } }]) {
+    assert.equal(excludedBySeo('https://example.com', '/about', entries), false);
+  }
+  assert.equal(excludedBySeo('https://example.com', '/about', { '/about': { robots: 'none' } }), true);
+  assert.equal(excludedBySeo('https://example.com', '/about', { '/about': { canonical: '/about/' } }), true);
 });

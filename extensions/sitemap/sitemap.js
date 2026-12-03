@@ -6,7 +6,9 @@
  * /robots.txt pointing to it. Active only when the application lists it and
  * settings.extensions.sitemap holds a baseUrl. Both responses are built on each
  * request from the pages folder, so a page added while the server runs appears
- * without a restart or file watching, and nothing is kept in memory.
+ * without a restart or file watching, and nothing is kept in memory. Pages
+ * whose DATA.json "seo" entry (as the seo extension reads it) sets a noindex
+ * robots value or a canonical link to another URL are left out.
  */
 
 import fs from 'node:fs/promises';
@@ -52,6 +54,31 @@ export const resolveSitemap = (config) => {
 } // resolveSitemap
 
 /**
+ * excludedBySeo : true when a page's DATA.json seo entry says it should not be listed:
+ * a robots value containing noindex or none, or a canonical link to a different URL
+ * @param {string} baseUrl
+ * @param {string} page Route path, such as "/about"
+ * @param {unknown} entries The "seo" object from DATA.json
+ */
+export const excludedBySeo = (baseUrl, page, entries) => {
+
+  if (entries === null || typeof entries !== 'object' || Array.isArray(entries) || !Object.hasOwn(entries, page)) return false;
+  const entry = /** @type {Record<string, unknown>} */ (entries)[page];
+  if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return false;
+  const { robots, canonical } = /** @type {Record<string, unknown>} */ (entry);
+  if (typeof robots === 'string' && robots.toLowerCase().split(/[\s,]+/).some((rule) => rule === 'noindex' || rule === 'none')) return true;
+  if (typeof canonical === 'string' && canonical !== '') {
+    try {
+      return new URL(canonical, baseUrl).href !== new URL(page, baseUrl).href;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+
+} // excludedBySeo
+
+/**
  * createSitemapXml : the sitemaps.org urlset for a list of page routes
  * @param {string} baseUrl
  * @param {readonly string[]} pages
@@ -88,7 +115,10 @@ export const sitemap = defineExtension({
     }
 
     const { baseUrl, exclude, robots } = resolved;
-    const listed = async () => (await site.listPages()).filter((page) => !exclude.some((matches) => matches(page.toLowerCase())));
+    const listed = async () => {
+      const entries = site.data().seo;
+      return (await site.listPages()).filter((page) => !exclude.some((matches) => matches(page.toLowerCase())) && !excludedBySeo(baseUrl, page, entries));
+    };
 
     addRoute('GET', '/sitemap.xml', async (context) => context.body(createSitemapXml(baseUrl, await listed()), 200, {
       'Content-Type': 'application/xml; charset=UTF-8',
