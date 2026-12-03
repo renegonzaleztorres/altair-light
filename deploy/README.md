@@ -1,0 +1,69 @@
+# Deploy
+
+Information for deploy scripts, kept with the code it describes. Each file
+answers one question and is plain text, so a script can read it straight from
+git without a parser. Nothing here is loaded by the server, so changing a file
+in this folder never needs a restart.
+
+| File | Question |
+| --- | --- |
+| [`restart-paths`](restart-paths) | Does this deploy need a server restart? |
+
+## `restart-paths`
+
+Lists the paths whose changes need a server restart: the framework, the
+application, extensions, config, dependencies and the Node.js version. Every
+other change needs none:
+
+- Pages, DATA, CSS, JavaScript and media under `spaces/` are picked up by the
+  running server (see "Mutable Kinetic Release" in
+  [`ARCHITECTURE.md`](../ARCHITECTURE.md#mutable-kinetic-release)).
+- Docs, Markdown files, tests, `deploy/` and the media publication manifest
+  (`spaces/*/.altair/media-publication.json`) don't affect the server.
+
+Each line is a [git pathspec](https://git-scm.com/docs/gitglossary#Documentation/gitglossary.txt-aiddefpathspecapathspec).
+Blank lines and lines starting with `#` are skipped. A folder ends with `/`,
+except when its name contains `*`: then end it with `/*`, because git matches
+such a line against whole file paths (`extensions/*/starter/*`, not
+`extensions/*/starter/`). `*` also matches across folders, so `*.md` covers
+`altair/README.md`. A line starting with `:!` excludes matching paths, even
+inside a listed folder.
+
+### Checking a deploy
+
+Compare the commit that is running (`OLD`) with the one being deployed
+(`NEW`), using the list as it stands in `NEW`:
+
+```bash
+set -f  # the patterns are for git, not the shell
+paths=$(git show "$NEW:deploy/restart-paths" | grep -Ev '^[[:space:]]*(#|$)')
+if git diff --quiet "$OLD" "$NEW" -- $paths; then
+  echo "no restart needed"
+else
+  echo "restart"
+fi
+```
+
+`git diff --quiet` exits with status 1 when any change matches. If the file is
+missing or empty, `paths` is empty and every change counts, so the check fails
+safe: it restarts.
+
+### What it doesn't cover
+
+- **Installing dependencies.** A `pnpm-lock.yaml` change needs a restart and
+  also `pnpm install --frozen-lockfile`; the script still runs the install.
+- **Environment variables.** They change outside git, so give the deploy
+  script a way to force a restart (such as a `--restart` option) for `.env`
+  or service-file changes.
+- **Refreshing content after a directory switch.** Changes under `spaces/`
+  are picked up by the watchers. A deploy that switches directories, or runs
+  with `ROUTE_CACHE_WATCH=false`, sends `SIGHUP` instead (see
+  [`altair/README.md`](../altair/README.md)).
+
+### Adding a path
+
+When the project adds code the server loads from a new place (a `lib/` folder,
+a root module), add it here. `pnpm test` fails until it is listed: the test in
+[`tests/deploy.test.js`](../tests/deploy.test.js) checks that every
+JavaScript and JSON file outside `spaces/`, `tests/`, `docs/` and `deploy/` is
+covered.

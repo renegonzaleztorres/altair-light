@@ -88,7 +88,8 @@ a starting point, not a fixed design. Change them as much as the project needs.
 | Static files | `spaces/kinetic/public/` | Your images and favicon; the Altair-Light favicon and star chart are samples |
 | Application code | `web-app/`, `config/default.json` | Custom routes, hooks and which extensions are active |
 | Tests | `tests/` | Add tests for your routes, pages and content |
-| Project docs | `README.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `package.json` | Describe your project rather than Altair-Light |
+| Project docs | `README.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `package.json`, `docs/` | Describe your project rather than Altair-Light |
+| Deploy rules | `deploy/restart-paths` | Add any new place the server loads code from, so deploys know to restart (see [deploy/README.md](./deploy/README.md)) |
 | License | `LICENSE` | Your project's own terms, which may be proprietary (see [License your project](#license-your-project)) |
 
 Rename or replace the `kinetic` space if you like; `ACTIVE_SPACE` selects it.
@@ -536,6 +537,10 @@ seconds. So they can run in any of these places:
    `/readyz` answers `503 {"status":"failed"}` when `DATA.json` could not be
    loaded, so a deploy script can stop at once instead of waiting out its time
    limit. See "Health Checks" in [the Altair module documentation](./altair/README.md#health-checks).
+4. To decide whether a deploy needs a server restart, check the changed files
+   against [`deploy/restart-paths`](./deploy/restart-paths) with one
+   `git diff --quiet` (see [deploy/README.md](./deploy/README.md)). Content
+   under `spaces/`, docs and tests are picked up or ignored without one.
 
 ## Documentation
 

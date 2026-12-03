@@ -1,0 +1,25 @@
+# Changes to these paths need a server restart. Any other change is either
+# picked up by the running server (pages, DATA, CSS, JS and media under
+# spaces/) or doesn't affect it (docs, tests, this folder).
+#
+# One git pathspec per line; blank lines and lines starting with # are skipped.
+# A folder ends with / (with a * in it, end it with /* instead). "*" also
+# matches across folders, so *.md covers every Markdown file. ":!" excludes a
+# path even inside a folder listed above it.
+# See deploy/README.md.
+
+index.js
+altair/
+web-app/
+extensions/
+config/
+package.json
+pnpm-lock.yaml
+.nvmrc
+
+# Not these, even inside the folders above:
+:!*.md
+:!*.test.js
+:!altair/test/
+:!extensions/*/install.js
+:!extensions/*/starter/*

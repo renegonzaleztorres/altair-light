@@ -338,11 +338,21 @@ Create a new release and process when any of these change:
 
 - `altair/` framework source.
 - `web-app/` application source.
+- `extensions/`.
 - `index.js`.
 - Dependencies or lockfile.
+- The Node.js version (`.nvmrc`).
 - Environment variables.
 - `config/*.json`.
 - Future TypeScript or asset build configuration.
+
+[`deploy/restart-paths`](deploy/restart-paths) is the machine-readable form of
+this list for deploy scripts: one `git diff --quiet` against it says whether a
+deploy needs a restart (see [`deploy/README.md`](deploy/README.md)). Markdown
+files, tests, `docs/` and `deploy/` never need one. Environment variables
+change outside git, so a deploy script needs a way to force a restart for them.
+When the project loads code from a new place, add it there;
+`tests/deploy.test.js` fails until it is listed.
 
 The new process starts with empty process-local caches. Production activation
 should switch traffic or a current-release symlink only after startup and
