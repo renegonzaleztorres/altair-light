@@ -50,8 +50,10 @@ safe: it restarts.
 
 ### What it doesn't cover
 
-- **Installing dependencies.** A `pnpm-lock.yaml` change needs a restart and
-  also `pnpm install --frozen-lockfile`; the script still runs the install.
+- **Installing dependencies.** Run `pnpm install --frozen-lockfile` on every
+  deploy, before this check; it finishes almost at once when nothing changed.
+  A `pnpm-lock.yaml` change also needs a restart. A `pnpm-workspace.yaml`
+  change needs only the install: pnpm reads that file, the server doesn't.
 - **Environment variables.** They change outside git, so give the deploy
   script a way to force a restart (such as a `--restart` option) for `.env`
   or service-file changes.
