@@ -68,6 +68,10 @@ safe: it restarts.
 
 - **Installing dependencies.** Run `pnpm install --frozen-lockfile` on every
   deploy, before this check; it finishes almost at once when nothing changed.
+  On production add `--prod`, which leaves out (and removes) the
+  `devDependencies`: the server doesn't need them, since the built Tailwind
+  stylesheet is committed. Leave it off where `pnpm css:build`,
+  `pnpm css:check` or `pnpm test` run, since those need Tailwind.
   A `pnpm-lock.yaml` change also needs a restart. A `pnpm-workspace.yaml`
   change needs only the install: pnpm reads that file, the server doesn't.
 - **Environment variables.** They change outside git, so give the deploy
