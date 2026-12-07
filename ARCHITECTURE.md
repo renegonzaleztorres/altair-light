@@ -354,6 +354,9 @@ change outside git, so a deploy script needs a way to force a restart for them.
 When the project loads code from a new place, add it there;
 `tests/deploy.test.js` fails until it is listed.
 
+`pnpm site:deploy` runs [`deploy/deploy.js`](deploy/deploy.js), a
+project-owned placeholder for the deploy itself.
+
 The new process starts with empty process-local caches. Production activation
 should switch traffic or a current-release symlink only after startup and
 readiness checks succeed: `/readyz` answers `200 {"status":"ready"}`, or

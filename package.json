@@ -14,6 +14,7 @@
     "css:build": "node extensions/tailwind/build.js",
     "css:check": "node extensions/tailwind/build.js --check",
     "extension:add": "node extensions/add.js",
+    "site:deploy": "node deploy/deploy.js",
     "start": "node index.js"
   },
   "author": "",

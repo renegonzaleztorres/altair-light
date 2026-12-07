@@ -89,6 +89,7 @@ a starting point, not a fixed design. Change them as much as the project needs.
 | Application code | `web-app/`, `config/default.json` | Custom routes, hooks and which extensions are active |
 | Tests | `tests/` | Add tests for your routes, pages and content |
 | Project docs | `README.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `package.json`, `docs/` | Describe your project rather than Altair-Light |
+| Deploy script | `deploy/deploy.js` | Replace the placeholder with your deploy; run it with `pnpm site:deploy` (see [deploy/README.md](./deploy/README.md)) |
 | Deploy rules | `deploy/restart-paths` | Add any new place the server loads code from, so deploys know to restart (see [deploy/README.md](./deploy/README.md)) |
 | License | `LICENSE` | Your project's own terms, which may be proprietary (see [License your project](#license-your-project)) |
 

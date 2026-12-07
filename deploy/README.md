@@ -1,13 +1,29 @@
 # Deploy
 
-Information for deploy scripts, kept with the code it describes. Each file
-answers one question and is plain text, so a script can read it straight from
-git without a parser. Nothing here is loaded by the server, so changing a file
-in this folder never needs a restart.
+The project's deploy script, and information for it kept with the code it
+describes. The information files each answer one question and are plain text,
+so a script can read them straight from git without a parser. Nothing here is
+loaded by the server, so changing a file in this folder never needs a restart.
 
-| File | Question |
+| File | What it's for |
 | --- | --- |
+| [`deploy.js`](deploy.js) | `pnpm site:deploy`: this project's deploy, a placeholder to replace |
 | [`restart-paths`](restart-paths) | Does this deploy need a server restart? |
+
+## `deploy.js`
+
+A placeholder for the project's own deploy, run as `pnpm site:deploy` (not
+`pnpm deploy`, which is a built-in pnpm command). Until it's replaced it exits
+with an error and changes nothing. Altair-Light fixes only how it is started;
+what it does, which arguments and environment variables it takes, and where
+it may run belong to the project. Replace it with your deploy steps, or have it
+call the tool you use. Arguments after the script name reach it unchanged
+(`pnpm site:deploy staging` passes `staging`).
+
+The file is committed, so every checkout has it, production included.
+
+`pnpm test` doesn't run tests in this folder; put any tests for your deploy
+script under `tests/`.
 
 ## `restart-paths`
 
